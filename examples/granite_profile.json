@@ -1,0 +1,134 @@
+{
+  "coder": "granite",
+  "n_solved": 2,
+  "n_failed": 2,
+  "converged": true,
+  "stage_order": [
+    "errors_nudge",
+    "bounce",
+    "sr_thinking",
+    "sr_halfway",
+    "sr_coding",
+    "sr_instruct",
+    "trace",
+    "reanalyze",
+    "errors",
+    "trace_nudge"
+  ],
+  "stage_stats": {
+    "S0_initial": [
+      0,
+      4
+    ],
+    "S4_trace_baseline": [
+      0,
+      3
+    ],
+    "S7_reanalyze": [
+      0,
+      3
+    ],
+    "S2_errors_baseline": [
+      0,
+      3
+    ],
+    "S5_trace_nudge": [
+      0,
+      3
+    ],
+    "S6_bounce": [
+      1,
+      4
+    ],
+    "S3_errors_nudge": [
+      1,
+      3
+    ]
+  },
+  "task_priority": [
+    "validator",
+    "cache",
+    "report",
+    "filter"
+  ],
+  "task_difficulty": {
+    "filter": [
+      1,
+      1
+    ],
+    "report": [
+      1,
+      1
+    ],
+    "cache": [
+      0,
+      1
+    ],
+    "validator": [
+      0,
+      1
+    ]
+  },
+  "entropy_calibration": {
+    "signal": "head_entropy",
+    "direction": "higher_means_bad",
+    "threshold": 0.05945993428222079,
+    "separation": 0.9070937480031116,
+    "all_signals": [
+      {
+        "signal": "head_entropy",
+        "direction": "higher_means_bad",
+        "threshold": 0.05945993428222079,
+        "separation": 0.9070937480031116
+      },
+      {
+        "signal": "n_tokens",
+        "direction": "higher_means_bad",
+        "threshold": 225.5,
+        "separation": 0.8649789029535865
+      },
+      {
+        "signal": "plateau_start",
+        "direction": "higher_means_good",
+        "threshold": 23.0,
+        "separation": 0.8604651162790697
+      },
+      {
+        "signal": "n_semantic",
+        "direction": "higher_means_bad",
+        "threshold": 166.0,
+        "separation": 0.8424242424242424
+      },
+      {
+        "signal": "spike_position",
+        "direction": "higher_means_good",
+        "threshold": 130.0,
+        "separation": 0.8095238095238095
+      },
+      {
+        "signal": "plateau_start_pct",
+        "direction": "higher_means_good",
+        "threshold": 0.14381914381914382,
+        "separation": 0.718087231608733
+      },
+      {
+        "signal": "spike_position_pct",
+        "direction": "higher_means_good",
+        "threshold": 0.7372000000000001,
+        "separation": 0.6996996996996998
+      },
+      {
+        "signal": "mean_entropy",
+        "direction": "higher_means_good",
+        "threshold": 0.05222382401741277,
+        "separation": 0.6098068835161404
+      },
+      {
+        "signal": "max_entropy",
+        "direction": "higher_means_bad",
+        "threshold": 1.0956700444221497,
+        "separation": 0.31455156340138746
+      }
+    ]
+  }
+}

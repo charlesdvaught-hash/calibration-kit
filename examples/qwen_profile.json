@@ -1,0 +1,84 @@
+{
+  "coder": "qwen3-4b-instruct",
+  "n_solved": 4,
+  "n_failed": 1,
+  "converged": false,
+  "stage_order": [
+    "sr_thinking",
+    "sr_halfway",
+    "sr_coding",
+    "sr_instruct",
+    "trace",
+    "reanalyze",
+    "errors",
+    "trace_nudge",
+    "bounce",
+    "errors_nudge"
+  ],
+  "stage_stats": {
+    "S0_initial": [
+      4,
+      5
+    ],
+    "S4_trace_baseline": [
+      0,
+      1
+    ],
+    "S7_reanalyze": [
+      0,
+      1
+    ],
+    "S2_errors_baseline": [
+      0,
+      1
+    ],
+    "S5_trace_nudge": [
+      0,
+      1
+    ],
+    "S6_bounce": [
+      0,
+      1
+    ],
+    "S3_errors_nudge": [
+      0,
+      1
+    ]
+  },
+  "task_priority": [
+    "validator",
+    "filter",
+    "report",
+    "cache",
+    "pipeline"
+  ],
+  "task_difficulty": {
+    "filter": [
+      1,
+      1
+    ],
+    "report": [
+      1,
+      1
+    ],
+    "cache": [
+      1,
+      1
+    ],
+    "validator": [
+      0,
+      1
+    ],
+    "pipeline": [
+      1,
+      1
+    ]
+  },
+  "entropy_calibration": {
+    "signal": null,
+    "direction": "none",
+    "threshold": null,
+    "separation": 0,
+    "all_signals": []
+  }
+}
