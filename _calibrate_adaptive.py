@@ -402,6 +402,7 @@ def calibrate_model(coder_config, arch_llm, arch_config, tasks, label):
         text, ent, t = sp.gen_with_trajectory(coder_llm, prompt, base_preset, CODER_SYS)
         calls += 1
         code = m.extract_code(text)
+        total_elapsed = t  # seconds (matches _final_combined_test_v2.py convention)
 
         with tempfile.TemporaryDirectory() as td:
             p, tot, f, pt = sp.run_tests_with_failures(code, task, td)
@@ -432,11 +433,13 @@ def calibrate_model(coder_config, arch_llm, arch_config, tasks, label):
                 if len(stages_run) - 1 >= MAX_RECOVERY_STAGES:
                     break
 
+                _stage_t0 = time.time()
                 code, p, tot2, ent, last_trace, c = run_recovery_stage(
                     stage_name, coder_llm, coder_config, arch_llm, arch_config,
                     task, best_code, best_passed, last_failures, last_trace,
                     base_preset, nudge_preset)
                 calls += c
+                total_elapsed += time.time() - _stage_t0
 
                 if p > best_passed:
                     best_code = code
@@ -468,11 +471,13 @@ def calibrate_model(coder_config, arch_llm, arch_config, tasks, label):
                     if len(stages_run) - 1 >= MAX_RECOVERY_STAGES:
                         break
 
+                    _sr_t0 = time.time()
                     code, p, tot2, ent, last_trace, c = run_recovery_stage(
                         stage_name, coder_llm, coder_config, arch_llm, arch_config,
                         task, best_code, best_passed, last_failures, last_trace,
                         base_preset, nudge_preset)
                     calls += c
+                    total_elapsed += time.time() - _sr_t0
 
                     if p > best_passed:
                         best_code = code
@@ -503,7 +508,7 @@ def calibrate_model(coder_config, arch_llm, arch_config, tasks, label):
             "passed": best_passed,
             "total": tot,
             "calls": calls,
-            "elapsed": sum(s.get("entropy", {}).get("n_tokens", 0) for s in stages_run),  # rough
+            "elapsed": round(total_elapsed, 2),  # seconds (matches _final_combined_test_v2.py)
             "final_stage": final_stage if solved else "failed",
             "stages": stages_run,
             "s0_entropy": s0_ent,
