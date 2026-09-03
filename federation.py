@@ -29,14 +29,16 @@ from pathlib import Path
 from typing import Dict, Any, Optional, Tuple, List
 
 # ─── Constants ─────────────────────────────────────────────────────────────
-# All endpoints are env-var-driven with placeholder defaults. Set
-# CALIBRATION_KIT_WEBHOOK_URL to the real Worker URL after deployment.
-# AGENTMART_VERIFY_URL can be overridden if AgentMart's API URL changes.
+# All endpoints are env-var-driven. The defaults point to the deployed
+# Cloudflare Worker. Override with CALIBRATION_KIT_WEBHOOK_URL if needed.
 
 WEBHOOK_URL = os.environ.get(
     "CALIBRATION_KIT_WEBHOOK_URL",
-    "https://calibration-kit-federation.example.workers.dev/api/contribute"
+    "https://calibration-kit-federation.charlesdvaught-hash.workers.dev/api/contribute"
 )
+
+# Detect undeployed webhook
+_PLACEHOLDER_MARKER = "example.workers.dev"
 
 AGENTMART_VERIFY_URL = os.environ.get(
     "AGENTMART_VERIFY_URL",
@@ -603,6 +605,14 @@ def _send_payload(payload: Dict, dry_run: bool = False) -> bool:
         print(f"  Track: {payload.get('track')}")
         print(f"  Keys: {list(payload.keys())}")
         return True
+
+    if _PLACEHOLDER_MARKER in WEBHOOK_URL:
+        print("[Federation] The federation webhook is not deployed yet.")
+        print("  Your local results are saved but cannot be submitted.")
+        print("  The developer will deploy the Worker and announce when")
+        print("  federation is live. Your improvement is still valid —")
+        print("  re-run federation.py after the webhook is deployed.")
+        return False
 
     try:
         import urllib.request
