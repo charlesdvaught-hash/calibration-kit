@@ -940,7 +940,7 @@ def render_footer() -> str:
     lines = []
     lines.append("---")
     lines.append("")
-    lines.append("Generated with [Local Model Calibration Kit](https://github.com/charlesdvaught-hash/calibration-kit)")
+    lines.append("Generated with [Local Model Calibration Kit](https://github.com/charlesdvaught-hash/calibration-kit-public)")
     lines.append("")
     return "\n".join(lines)
 
