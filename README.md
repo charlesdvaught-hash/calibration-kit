@@ -1,11 +1,57 @@
 # Local Model Calibration Kit
 
-Calibrate your local GGUF model's coding behavior. Get a model-specific
-analysis file any AI coding agent reads as standing instructions.
+One run sweeps four axes simultaneously — sampling params, entropy signals,
+intervention strategies, and architect/coder channel — with mid-run pruning
+that cuts unproductive combinations before you pay for them. You get a
+recommended operating point, the tradeoff curve behind it, and an
+agent-readable config file that implements it automatically.
+
+## Who this is for
+
+You're running a local GGUF model in the 3-8B range — Qwen, Granite,
+Llama, Mistral, Phi — and you need it to code competently in an agent
+loop. The model fails often enough that you need to know:
+
+- Which failures are predictable (entropy signal)
+- Which failures are recoverable (intervention routing)
+- When to stop trying (cost ceiling)
+- What the best sampling config is for your specific quant (parameter sweep)
+
+This kit answers all four in one run.
+
+## Who this is NOT for
+
+- **Frontier hosted models** (Opus, GPT-4, Gemini Pro) — these fail rarely
+  and need different calibration approaches. Not tested. Not in scope.
+- **Large local models** (27B+, 70B+) — may work, but untested. The
+  failure patterns on competent models are subtler and the entropy
+  signals may not separate the same way. If you test it and it works,
+  tell us via federation.
+- **Non-coding tasks** — the calibration suite is coding-specific. The
+  method generalizes but the task battery doesn't.
 
 ## What you get
 
-After one calibration run:
+After one calibration run, you get a multi-axis tradeoff map — not just a
+single config. Example output (illustrative — your numbers will vary):
+
+| Operating point | Accuracy | Compute cost | What it is |
+|---|---|---|---|
+| **Base** | 81% | baseline | Your current config, measured |
+| **Efficient** | 86% | +5% compute | Best cheap win from the swept region |
+| **Recommended** | 92% | +21% compute | Best coverage per compute dollar |
+| **Best sampled** | 94% | +50% compute | Highest accuracy found in the full sweep |
+
+The kit also tells you whether a full parameter sweep is worth running:
+
+- **Curve flattening** → full sweep ceiling is near your best sampled
+  point. Save the compute. Don't run it.
+- **Curve still climbing** → full sweep likely finds more. Run a
+  compatible sweep tool (see [Where this fits](#where-this-fits)).
+- **Local optimum found** → you have a good operating point now, but
+  unexplored regions may contain a better one. Sweep if you need it.
+
+You also get:
 
 - **An entropy signal** (or explicit proof none works) for your specific
   model, with direction, threshold, and separation score
@@ -29,6 +75,63 @@ If you provide an architect/planner model, you also get:
 
 Every finding includes the data behind it. No hand-written rules, no
 guesses — just what your model actually did on calibration tasks.
+
+## Where this fits
+
+Single-axis sweep tools like
+[llm-sampling-tuner](https://github.com/BrutchsamaJeanLouis/llm-sampling-tuner)
+find the optimal sampling params across a wide range. They do one axis
+exhaustively.
+
+This kit sweeps four axes simultaneously — sampling, entropy, interventions,
+and channel — with adaptive pruning that cuts the factorial cost. It finds
+the best *combination*, not just the best temperature.
+
+If you only need sampling params tuned, llm-sampling-tuner is simpler and
+cheaper. If you need to know which entropy signal predicts failure, which
+intervention recovers it, and how the architect should hand off to the
+coder — all in combination with the right sampling params — that's what
+this kit does.
+
+## Why small models
+
+Calibration has the highest payoff on models that fail often enough to
+measure. A 4B model at Q4 quantization fails on 20-40% of coding tasks —
+enough failures to find patterns, rank interventions, and build a
+recovery pipeline that meaningfully improves coverage.
+
+A frontier model fails on 2-5% of tasks. The failures are subtler, less
+patterned, and the entropy signals that work on small models may not
+separate on models that are rarely uncertain. The calibration method
+isn't wrong for large models — it's just that the signal-to-noise ratio
+inverts. You'd need different signals, different interventions, and far
+more test cases to get statistically meaningful results.
+
+This kit is built where the signal is strongest. If you're running a
+competent model and it's failing, the answer is usually a different
+model or a different prompt — not a calibration sweep.
+
+## Method
+
+The kit runs a full-factorial sweep across four axes: sampling parameters,
+entropy signals, intervention strategies, and architect/coder channel. For
+~20 calibration questions, the full factorial is 200+ runs.
+
+Mid-run adaptive pruning tracks which axis combinations are producing
+coverage gains and which are not. Unproductive branches are terminated
+before completion, reducing the effective run count — a 200+ candidate
+sweep can drop to ~60 in practice when a calibrated entropy signal lets
+you test the most-likely-wrong candidates first and bail early.
+
+The sweep samples around your model's recommended base config — it does
+not explore the full parameter space exhaustively. If the curve shows
+the best operating point is at the edge of the sampled region, the kit
+flags that a wider sweep may find more and names a compatible tool.
+
+This is not a global search. It is a structured multi-axis search with
+adaptive cost control, designed to find the best operating point for
+your specific model in one hour — not to find the global optimum across
+all possible parameter values.
 
 ## Built to keep improving
 
@@ -83,7 +186,10 @@ python _calibrate_adaptive.py --model your-model.gguf
 
 - Python 3.10+
 - `llama-cpp-python` and `numpy` (see `requirements.txt`)
-- A GGUF model (3-8B recommended, but any size works)
+- A GGUF model — **3-8B recommended and tested**. Larger models may work
+  but are untested. The calibration method assumes the model fails often
+  enough to measure failure patterns; very competent models may not
+  produce enough signal.
 - A GPU is recommended but not required. Works on NVIDIA CUDA, AMD ROCm,
   Apple Metal, or CPU-only. CUDA is fastest; CPU works but takes longer.
 - The kit auto-detects available VRAM and system RAM. If your model fits
@@ -231,11 +337,13 @@ See `METHODOLOGY.md` for the full explanation.
 
 ## Scope
 
-The pipeline can sweep large candidate spaces — it may generate 200+
-candidates to find the one that fixes an obscure bug. What calibration
-changes is **how efficiently** it searches. A calibrated entropy signal
-lets you test the most-likely-wrong candidates first and bail early,
-cutting a 200-candidate sweep to ~60. Without a signal (or if the signal
+The pipeline sweeps four axes simultaneously — sampling params, entropy
+signals, intervention strategies, and architect/coder channel. The full
+factorial for ~20 calibration questions is 200+ runs. Mid-run adaptive
+pruning cuts unproductive branches before completion, reducing the
+effective run count — a 200+ candidate sweep can drop to ~60 in practice
+when a calibrated entropy signal lets you test the most-likely-wrong
+candidates first and bail early. Without a signal (or if the signal
 doesn't work for this model), you test all 200.
 
 What calibration does NOT do:
@@ -243,6 +351,8 @@ What calibration does NOT do:
 - Improve multi-turn reasoning over thousands of lines (context/RAG problem)
 - Calibrate tool use, agentic loops, or long-horizon planning
 - Handle tasks with no deterministic pass/fail signal
+- Find the global optimum across all possible parameter values (it samples
+  around the base config, not the full space — see [Method](#method))
 
 ## Security and privacy
 
