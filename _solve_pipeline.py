@@ -52,7 +52,7 @@ import sys, os, json, tempfile, subprocess, ast, re, gc, time, math
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
 BENCH_DIR = os.path.dirname(os.path.abspath(__file__))
-DOWNLOADS = r"C:\Users\charl\Downloads"
+DOWNLOADS = os.environ.get("CALIBRATION_KIT_MODEL_DIR", os.getcwd())
 OUT = os.path.join(BENCH_DIR, "_solve_pipeline_results.jsonl")
 
 sys.path.insert(0, BENCH_DIR)

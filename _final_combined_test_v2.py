@@ -919,7 +919,7 @@ def main():
     all_results = list(existing)
 
     # Load architect
-    arch_path = os.path.join(r"C:\Users\charl\Downloads", ARCHITECT["file"])
+    arch_path = os.path.join(os.environ.get("CALIBRATION_KIT_MODEL_DIR", os.getcwd()), ARCHITECT["file"])
     if not os.path.exists(arch_path):
         print(f"  FATAL: Architect not found: {arch_path}", flush=True)
         return
@@ -930,7 +930,7 @@ def main():
     sp.setup_model_entropy(arch_llm, ARCH_TRACE_PRESET, "architect")
 
     for cc in CODERS:
-        coder_path = os.path.join(r"C:\Users\charl\Downloads", cc["file"])
+        coder_path = os.path.join(os.environ.get("CALIBRATION_KIT_MODEL_DIR", os.getcwd()), cc["file"])
         if not os.path.exists(coder_path):
             print(f"\n  SKIP {cc['label']}: not found", flush=True)
             continue

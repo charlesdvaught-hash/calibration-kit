@@ -312,7 +312,7 @@ def main():
     all_results = list(existing)
 
     # Load architect once
-    arch_path = os.path.join(r"C:\Users\charl\Downloads", sp.ARCHITECT["file"])
+    arch_path = os.path.join(os.environ.get("CALIBRATION_KIT_MODEL_DIR", os.getcwd()), sp.ARCHITECT["file"])
     print(f"\n  Loading architect: {sp.ARCHITECT['label']}...", flush=True)
     t0 = time.time()
     arch_llm = m.load_model(arch_path, sp.ARCHITECT["fmt"])
@@ -322,7 +322,7 @@ def main():
     sp.setup_model_entropy(arch_llm, sp.ARCHITECT["preset"], label=sp.ARCHITECT["label"])
 
     for coder_config in sp.CODERS:
-        coder_path = os.path.join(r"C:\Users\charl\Downloads", coder_config["file"])
+        coder_path = os.path.join(os.environ.get("CALIBRATION_KIT_MODEL_DIR", os.getcwd()), coder_config["file"])
         if not os.path.exists(coder_path):
             print(f"\n  SKIP {coder_config['label']}: not found", flush=True)
             continue

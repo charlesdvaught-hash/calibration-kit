@@ -26,7 +26,7 @@ sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
 BENCH_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(BENCH_DIR)
-DOWNLOADS = r"C:\Users\charl\Downloads"
+DOWNLOADS = os.environ.get("CALIBRATION_KIT_MODEL_DIR", os.getcwd())
 OUT = os.path.join(BENCH_DIR, "_multifile_assembly_results.jsonl")
 
 N_REPEATS = 3

@@ -33,7 +33,12 @@ sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
 BENCH = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BENCH)
-DOWNLOADS = r"C:\Users\charl\Downloads"
+# Fallback directory used only when --model/--architect is given as a bare
+# filename instead of a path. Override with CALIBRATION_KIT_MODEL_DIR if your
+# GGUFs live somewhere else; defaults to the current working directory so this
+# works on any machine. (Previously hardcoded to the developer's own
+# C:\Users\...\Downloads path — that never resolved on anyone else's machine.)
+DOWNLOADS = os.environ.get("CALIBRATION_KIT_MODEL_DIR", os.getcwd())
 
 import _multifile_assembly as m
 import _arch_skel_hard as h
@@ -1040,14 +1045,33 @@ def converge_profiles(coder_profile_path, architect_profile_path):
 
 # ─── Main ────────────────────────────────────────────────────────────────────
 
-def calibrate_model(gguf_path, architect_path=None, n_repeats=2):
-    """Run the full 4-phase calibration on one model."""
+def calibrate_model(gguf_path, architect_path=None, n_repeats=2,
+                     preset_overrides=None, thinking_override=None):
+    """Run the full 4-phase calibration on one model.
+
+    preset_overrides / thinking_override let the caller override find_config()'s
+    result with values verified from the model's actual HF card (SKILL.md
+    Step 3) — important for any model that isn't already in this script's own
+    KNOWN_CONFIGS registry, which defaults to a generic, unverified preset.
+    """
     config = find_config(gguf_path)
+    if preset_overrides:
+        config["preset"] = dict(config["preset"], **preset_overrides)
+    if thinking_override is not None:
+        config["thinking"] = thinking_override
     label = config["label"]
     print(f"\n{'='*70}")
     print(f"CALIBRATING: {label}")
     print(f"File: {os.path.basename(gguf_path)}")
     print(f"Thinking: {config.get('thinking', False)}")
+    print(f"Preset: {config['preset']}")
+    if fname_lower := os.path.basename(gguf_path).lower():
+        if fname_lower not in KNOWN_CONFIGS and not preset_overrides and thinking_override is None:
+            print("WARNING: this model isn't in the built-in registry — using a generic "
+                  "default preset (temp=0.0, top_k=20, thinking=False). Check the model's "
+                  "HF card (SKILL.md Step 3) and pass --temp/--top-k/--thinking etc. if "
+                  "those defaults are wrong for this model. Wrong presets produce silent "
+                  "garbage data, not an error.")
     print(f"{'='*70}\n")
 
     # Load model
@@ -1068,7 +1092,11 @@ def calibrate_model(gguf_path, architect_path=None, n_repeats=2):
     arch_config = None
     if architect_path:
         arch_config = find_config(architect_path)
-        arch_path_full = os.path.join(DOWNLOADS, arch_config["file"])
+        # architect_path is already a resolved, checked path (main() resolved it
+        # against DOWNLOADS if needed) — use it directly. Previously this
+        # re-joined DOWNLOADS with arch_config["file"], which silently discarded
+        # the real path for any architect not already in KNOWN_CONFIGS.
+        arch_path_full = architect_path
         if not os.path.exists(arch_path_full):
             arch_path_full = architect_path
         if os.path.exists(arch_path_full):
@@ -1157,7 +1185,37 @@ def main():
                         help="Merge two calibrated profiles into a roster config")
     parser.add_argument("--repeats", type=int, default=2,
                         help="Number of repeats per task in probe phase (default 2)")
+    parser.add_argument("--temp", type=float, default=None,
+                        help="Override sampling temperature (check the model's HF card first)")
+    parser.add_argument("--top-p", type=float, default=None, help="Override top_p")
+    parser.add_argument("--top-k", type=int, default=None, help="Override top_k")
+    parser.add_argument("--min-p", type=float, default=None, help="Override min_p")
+    parser.add_argument("--repeat-penalty", type=float, default=None,
+                        help="Override repeat_penalty")
+    parser.add_argument("--presence-penalty", type=float, default=None,
+                        help="Override presence_penalty")
+    thinking_group = parser.add_mutually_exclusive_group()
+    thinking_group.add_argument("--thinking", dest="thinking", action="store_true",
+                        default=None,
+                        help="Force thinking-mode handling (bumps max_tokens, "
+                             "expects <think> blocks). Set this if the model's "
+                             "card says it always/optionally reasons before answering.")
+    thinking_group.add_argument("--no-thinking", dest="thinking", action="store_false",
+                        help="Force non-thinking-mode handling")
     args = parser.parse_args()
+
+    # Any model not already in this script's own registry (i.e. every model a
+    # buyer actually points this at) falls back to a generic default preset
+    # instead of the card-verified one — see find_config() below. These flags
+    # let you pass in what you verified from the model's card/README per
+    # SKILL.md Step 3, rather than silently running on the generic default.
+    cli_overrides = {}
+    for flag, key in (("temp", "temp"), ("top_p", "top_p"), ("top_k", "top_k"),
+                       ("min_p", "min_p"), ("repeat_penalty", "repeat_penalty"),
+                       ("presence_penalty", "presence_penalty")):
+        val = getattr(args, flag)
+        if val is not None:
+            cli_overrides[key] = val
 
     if args.converge:
         print("CONVERGING PROFILES")
@@ -1201,7 +1259,9 @@ def main():
     # Calibrate each model
     profile_paths = []
     for mp in model_paths:
-        profile_path = calibrate_model(mp, architect_path=arch_path, n_repeats=args.repeats)
+        profile_path = calibrate_model(mp, architect_path=arch_path, n_repeats=args.repeats,
+                                        preset_overrides=cli_overrides,
+                                        thinking_override=args.thinking)
         profile_paths.append(profile_path)
 
     # If we calibrated exactly 2 models, offer to converge

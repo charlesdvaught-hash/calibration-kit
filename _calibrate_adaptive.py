@@ -36,7 +36,7 @@ from _final_combined_test_v2 import (
 )
 
 OUT = os.path.join(BENCH_DIR, "_adaptive_calibration_results.jsonl")
-DOWNLOADS = r"C:\Users\charl\Downloads"
+DOWNLOADS = os.environ.get("CALIBRATION_KIT_MODEL_DIR", os.getcwd())
 
 CODER_SYS = ("You are a Python Coder. Output ONLY the Python code in a ```python block. "
              "No prose. The code must be complete and runnable. Include the exact function/class names specified.")
@@ -575,13 +575,86 @@ def calibrate_model(coder_config, arch_llm, arch_config, tasks, label):
     return calibrator
 
 
+def _resolve_model_path(mp):
+    if os.path.isabs(mp) and os.path.exists(mp):
+        return mp
+    full = os.path.join(DOWNLOADS, mp)
+    if os.path.exists(full):
+        return full
+    print(f"ERROR: Model not found: {mp}", flush=True)
+    sys.exit(1)
+
+
+def _build_coder_config(gguf_path, preset_overrides=None, thinking_override=None):
+    """Build a coder config for an arbitrary model path.
+
+    NOTE: unlike SKILL.md Step 4 currently implies, this script's recovery
+    stages call the architect model throughout (arch_prompt_trace,
+    arch_prompt_sr, etc.) — it is NOT a coder-only pipeline despite being
+    documented as `python _calibrate_adaptive.py --model your-model.gguf`
+    with no architect. --architect is required here; pass the same one you'd
+    use with _calibrate_pipeline.py. (Flagging this doc/code mismatch rather
+    than quietly rewriting the recovery-stage architect calls under time
+    pressure — that needs a real look, not a guess.)
+    """
+    from _calibrate_pipeline import find_config
+    config = find_config(gguf_path)
+    if preset_overrides:
+        config["preset"] = dict(config["preset"], **preset_overrides)
+    if thinking_override is not None:
+        config["thinking"] = thinking_override
+    return config
+
+
 def main():
+    import argparse
+    parser = argparse.ArgumentParser(description="Adaptive (minimum-compute) calibration")
+    parser.add_argument("--model", action="append", default=None,
+                         help="Path or filename of model to calibrate (can repeat). "
+                              "If omitted, falls back to the hardcoded MODELS_TO_CALIBRATE list.")
+    parser.add_argument("--architect", default=None,
+                         help="Path or filename of architect model. Required if --model is "
+                              "given — this script's recovery stages call the architect "
+                              "throughout, it is not actually coder-only.")
+    parser.add_argument("--temp", type=float, default=None)
+    parser.add_argument("--top-p", type=float, default=None)
+    parser.add_argument("--top-k", type=int, default=None)
+    parser.add_argument("--min-p", type=float, default=None)
+    parser.add_argument("--repeat-penalty", type=float, default=None)
+    parser.add_argument("--presence-penalty", type=float, default=None)
+    thinking_group = parser.add_mutually_exclusive_group()
+    thinking_group.add_argument("--thinking", dest="thinking", action="store_true", default=None)
+    thinking_group.add_argument("--no-thinking", dest="thinking", action="store_false")
+    args = parser.parse_args()
+
+    global MODELS_TO_CALIBRATE, ARCHITECT_CONFIG
+    if args.model:
+        if not args.architect:
+            parser.error("--architect is required when --model is given (see "
+                          "_build_coder_config's docstring — this script needs an "
+                          "architect model even for a single coder)")
+        overrides = {}
+        for flag, key in (("temp", "temp"), ("top_p", "top_p"), ("top_k", "top_k"),
+                           ("min_p", "min_p"), ("repeat_penalty", "repeat_penalty"),
+                           ("presence_penalty", "presence_penalty")):
+            val = getattr(args, flag)
+            if val is not None:
+                overrides[key] = val
+        MODELS_TO_CALIBRATE = [
+            _build_coder_config(_resolve_model_path(mp), overrides, args.thinking)
+            for mp in args.model
+        ]
+        arch_resolved = _resolve_model_path(args.architect)
+        from _calibrate_pipeline import find_config as _fc
+        ARCHITECT_CONFIG = dict(_fc(arch_resolved), file=os.path.basename(arch_resolved))
+        ARCHITECT_CONFIG["_resolved_path"] = arch_resolved
+
     # Clear output
     with open(OUT, "w", encoding="utf-8") as f:
         pass
 
     # Load architect
-    arch_path = os.path.join(DOWNLOADS, ARCHITECT_CONFIG["file"])
+    arch_path = ARCHITECT_CONFIG.get("_resolved_path") or os.path.join(DOWNLOADS, ARCHITECT_CONFIG["file"])
     if not os.path.exists(arch_path):
         print(f"Architect not found: {arch_path}", flush=True)
         return
