@@ -218,6 +218,40 @@ Common gotchas:
 See `METHODOLOGY.md` for the full knob reference and `CORE_MODEL_CONFIGS.md`
 for verified configs.
 
+## Task suite
+
+The kit ships with a built-in coding task battery aimed at 2-6B models.
+These are the tasks that broke *my* models — the weak spots I kept hitting
+when trying to get small local models to code competently. They may not be
+your weak spots.
+
+**What's included:**
+- **Assembly tasks** — multi-file wiring problems (import resolution,
+  interface matching, module assembly)
+- **Hard function tasks** — single-function algorithmic problems
+  (rle_decode, missing_ranges, merge_intervals, normalize_path)
+  with deterministic eval-based tests
+
+Every task has a deterministic pass/fail signal — the kit executes
+the model's code in a sandbox and checks test cases. No LLM-as-judge,
+no subjective grading.
+
+**Why these tasks and not a standard benchmark:** Standard benchmarks
+(MMLU, HumanEval) are increasingly in pretraining data. Models score
+high on the benchmark and fail on real work. The built-in tasks are
+novel enough that models haven't seen them, but simple enough that
+a 3-4B model *should* be able to solve them — which means failures
+are real signal about the model's capability, not evidence the task
+was too hard.
+
+**Bringing your own tasks:** The task format is simple — a JSON dict
+with `id`, `desc`, `filename`, `func_name`, and `tests` (list of
+`(expression, expected_result)` pairs). See `_arch_skel_hard.py` for
+examples. If your models fail on different things than mine do, add
+your own tasks and the calibration will measure *your* weak spots
+instead of mine. If your custom tasks produce useful calibration data,
+submit them via federation.
+
 ## Execution sandbox
 
 The calibrator includes a Python-level sandbox (`_sandbox.py`) that is
