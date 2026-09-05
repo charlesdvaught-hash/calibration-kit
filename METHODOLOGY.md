@@ -296,11 +296,24 @@ and typically 5-11 failures — enough to detect only effects of d >= 1.0.
 An entropy claim should not be published from a default-repeats run. Raise
 `--repeats` until the report says the run was adequately powered.
 
-**Honest current state.** `max_entropy` does not predict correctness on any
-of the three models calibrated so far. A trajectory-*shape* statistic does,
-on one of them (qwen3-4b-instruct: adjusted p = 0.009, held-out balanced
-accuracy 0.618), and not on the other two. Those are four separate per-model
-findings, not one finding and two failures.
+**Honest current state (60-task bank, 2026-09-05).** On the current bank,
+`max_entropy` high=bad survives correction for qwen3-4b-instruct at
+record level (d = −0.94, adjusted p = 0.008) and nothing survives for
+granite-4.1-3b. The earlier 18-task early-window finding did not
+replicate across task sets — see `research/OUTCOME_005`.
+
+**Two holdouts, two questions.** The record-level held-out split asks
+"does this signal separate *new generations*?" It cannot ask "does it
+separate generations of *tasks the bank never contained*?" — a held-out
+record can come from the same task as a training record, so a signal that
+detects task identity (not wrongness) passes while being useless on a new
+task. The profile therefore also runs `task_holdout_validation`: whole
+tasks are excluded from selection and fitting, then scored. On the current
+runs neither model's signal demonstrated task-transfer — granite's
+task-selected signal went below chance on unseen tasks (0.87 train → 0.47
+test), which is the failure mode this check exists to catch. With ~10
+failing tasks the test is low-power: a pass is meaningful, a fail means
+"not proven", not "proven false".
 
 **What the disagreement means.** Pool those three models' records together
 and the per-model effects cancel — `spike_relative_pos` runs +0.196, +0.306

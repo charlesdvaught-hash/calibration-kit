@@ -6,7 +6,7 @@
     "deterministic": false
   },
   "model_label": "qwen3-4b-instruct",
-  "calibration_date": "2026-09-05 10:56",
+  "calibration_date": "2026-09-05 12:16",
   "n_probe_runs": 108,
   "n_probe_rows_before_dedup": 120,
   "n_failures": 18,
@@ -85,6 +85,15 @@
     "n_test_failures": 5,
     "selected_signal": null,
     "verdict": "nothing selected on the training half"
+  },
+  "task_holdout_validation": {
+    "ran": true,
+    "n_fail_tasks": 13,
+    "n_test_tasks": 18,
+    "n_train_failures": 13,
+    "n_test_failures": 5,
+    "selected_signal": null,
+    "verdict": "nothing selected on the training tasks"
   },
   "rule_recommendation": {
     "bail": {
@@ -2443,7 +2452,8 @@
       "recovered": 6
     }
   },
-  "model_file": "Qwen_Qwen3-4B-Instruct-2507-Q5_K_L.gguf",
+  "pipeline_version": "2026.09.05",
+  "reanalyzed_from": "_calibration_qwen3-4b-instruct_raw.jsonl",
   "config": {
     "file": "Qwen_Qwen3-4B-Instruct-2507-Q5_K_L.gguf",
     "label": "qwen3-4b-instruct",
@@ -2475,14 +2485,6 @@
     "_registry_hit": true,
     "struggle_base": 0.8109
   },
-  "probe_only": false,
-  "seed": 20260904,
-  "quantization": "Q5_K_L",
-  "model_fingerprint": {
-    "bytes": 2983714016,
-    "sha256_head_tail": "8cdda854e412bf92"
-  },
-  "scope_note": "These results were measured on Qwen_Qwen3-4B-Instruct-2507-Q5_K_L.gguf (Q5_K_L) and apply to that file. Quantization changes the logit distribution, and every signal here is a property of that distribution, so a different quantization of the same weights is outside this profile's scope and needs its own run.",
   "config_provenance": {
     "temp": "registry (card-verified)",
     "top_p": "registry (card-verified)",
@@ -2492,25 +2494,6 @@
     "presence_penalty": "registry (card-verified)",
     "thinking": "registry (card-verified)"
   },
-  "pipeline_version": "2026.09.05",
-  "signal_capture": {
-    "version": 2,
-    "series": [
-      "entropy",
-      "phi",
-      "margin",
-      "full_ent",
-      "mass1",
-      "mass5",
-      "mass20",
-      "tail_mass",
-      "kl_step",
-      "kl_cent",
-      "kl_uniform",
-      "surprisal",
-      "rank",
-      "structural_entropy"
-    ]
-  },
+  "model_file": "Qwen_Qwen3-4B-Instruct-2507-Q5_K_L.gguf",
   "unverified_preset": false
 }

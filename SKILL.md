@@ -2,7 +2,7 @@
 name: local-model-calibration-kit
 version: 1.0.0
 category: developer-tools
-price_usd: 29
+price_usd: 59.99
 storefront: polar
 runtime: local-python
 requires_gpu: false
@@ -46,7 +46,7 @@ intervention strategies are standard. But building it from scratch means:
   routing, and adaptive early-stop logic
 
 This kit gives you all of that, done, tested, and ready to run. The value is
-**time and electricity saved**, not a secret algorithm. You're paying $29 to
+**time and electricity saved**, not a secret algorithm. You're paying $59.99 to
 skip weeks of infrastructure work and focus on what matters: calibrating your
 model and using the results.
 
@@ -522,7 +522,7 @@ far come back none on all of them. Both halves of that are results.
 
 ## Pricing
 
-$29, one time, through Polar (merchant of record). The purchase grants
+$59.99, one time, through Polar (merchant of record). The purchase grants
 collaborator access to the private repository, which is how updates are
 delivered. Full terms in `REFUND_POLICY.md` and `SUPPORT.md`.
 

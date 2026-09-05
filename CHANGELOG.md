@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026.09.05 (latest) — the report now answers "does it work on a task it never saw"
+
+A review question exposed a hole in the held-out check: the split was by
+generation record, not by task. A held-out record could come from the same
+task as a training record, so a signal detecting *which task it is* — not
+wrongness — would pass while being useless on a new task.
+
+- **`task_holdout_validation` is now part of every profile** (and every
+  `reanalyze` of an old raw file). Whole tasks are excluded from signal
+  selection and threshold fitting, then scored. The report shows both
+  holdouts side by side and explains which question each answers.
+- Applied to the current runs, the result is honest and humbling: qwen's
+  record-level signal did not re-emerge under task-level selection (too
+  few failing tasks to clear the corrected bar — unproven, not refuted),
+  and granite's task-selected signal scored **below chance** on unseen
+  tasks (0.87 train → 0.47 test) — the exact failure mode the check
+  exists to catch.
+- The guarantee now has sharper teeth: a "usable signal" claim must be
+  read together with the task-level field, and where task-transfer can't
+  be shown the report says so explicitly.
+
 ## 2026.09.05 (later) — one pass now captures everything the output distribution can tell you
 
 The signal search's job is to find *this* model's tell, not to test a list
@@ -98,7 +119,9 @@ measurement, not a longer version of the same one.
 
 ## 2026.09.05 — the storefront no longer needs a server, and the report says what a rule costs
 
-**Storefront.** The kit is sold through Polar at **$29**, one time. Polar is
+**Storefront.** The kit is sold through Polar at **$59.99** one time
+(launched at $29; price updated at release, early-bird discount on the
+store page). Polar is
 the merchant of record and its GitHub Repository Access benefit issues the
 collaborator invite at checkout, so the purchase→access path has no code in
 it at all. This retires three things that were never finished: the AgentMart

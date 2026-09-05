@@ -1590,6 +1590,121 @@ def holdout_validate(probe_results):
     }
 
 
+def task_holdout_validate(probe_results, seed=20260904, test_frac=0.3):
+    """Like holdout_validate, but the split is by TASK, not by record.
+
+    The record-level split answers "does the signal separate new
+    generations". It cannot answer "does it separate generations of tasks
+    the calibration never saw" — a record-level test set can contain
+    generations of the same task as the training set, so a signal that is
+    really detecting task identity passes while being useless on a new
+    task. Buyers run this on tasks the bank never contained; the honest
+    check is to hold out whole tasks.
+
+    Same procedure as holdout_validate: scan and select on training tasks,
+    fit the threshold there, score on tasks that played no part in either
+    decision. Needs several distinct FAILING tasks — a model that fails on
+    three tasks cannot demonstrate task-level transfer, and the function
+    says so rather than fitting a number to four data points."""
+    import random as _random
+    usable = [r for r in probe_results
+              if r.get("entropy", {}).get("n_semantic", 0) > 5]
+    by_task = {}
+    for r in usable:
+        by_task.setdefault(r.get("task_id", "?"), []).append(r)
+    fail_tasks = sorted(t for t, rs in by_task.items()
+                        if any(not r["ok"] for r in rs))
+    ok_tasks = sorted(t for t, rs in by_task.items()
+                      if all(r["ok"] for r in rs))
+    rng = _random.Random(seed)
+    rng.shuffle(fail_tasks)
+    rng.shuffle(ok_tasks)
+    n_ft_test = int(round(len(fail_tasks) * test_frac))
+    n_ot_test = int(round(len(ok_tasks) * test_frac))
+    test_tasks = set(fail_tasks[:n_ft_test] + ok_tasks[:n_ot_test])
+    train = [r for t, rs in by_task.items() if t not in test_tasks
+             for r in rs]
+    test = [r for t, rs in by_task.items() if t in test_tasks
+            for r in rs]
+    n_tr_f = sum(1 for r in train if not r["ok"])
+    n_te_f = sum(1 for r in test if not r["ok"])
+    n_te_ft = len([t for t in test_tasks
+                   if any(not r["ok"] for r in by_task[t])])
+    if len(fail_tasks) < 6 or n_tr_f < 5 or n_te_f < 2 or len(test) < 8:
+        return {
+            "ran": False,
+            "reason": (f"task-level holdout needs several distinct failing "
+                       f"tasks (this run has {len(fail_tasks)} failing tasks "
+                       f"out of {len(by_task)}). Task-transfer cannot be "
+                       f"demonstrated at this scale — treat any usable "
+                       f"signal as proven for THIS bank only."),
+        }
+
+    rows, best = scan_signals(train)
+    if not best:
+        return {
+            "ran": True,
+            "n_fail_tasks": len(fail_tasks), "n_test_tasks": len(test_tasks),
+            "n_train_failures": n_tr_f, "n_test_failures": n_te_f,
+            "selected_signal": None,
+            "verdict": "nothing selected on the training tasks",
+        }
+
+    sig, direction = best["signal"], best["direction"]
+    tr_ok = [r["entropy"][sig] for r in train
+             if r["ok"] and sig in r["entropy"]]
+    tr_bad = [r["entropy"][sig] for r in train
+              if not r["ok"] and sig in r["entropy"]]
+    thr, train_score = fit_threshold(tr_ok, tr_bad, direction)
+    if thr is None:
+        return {"ran": True, "selected_signal": sig,
+                "verdict": "no threshold could be fitted on the training tasks"}
+
+    te_ok = [r["entropy"][sig] for r in test
+             if r["ok"] and sig in r["entropy"]]
+    te_bad = [r["entropy"][sig] for r in test
+              if not r["ok"] and sig in r["entropy"]]
+    if len(te_ok) < 2 or len(te_bad) < 2:
+        return {"ran": True, "selected_signal": sig,
+                "verdict": "held-out tasks had too few of one class to score"}
+
+    if direction == "high=bad":
+        tpr = sum(1 for v in te_bad if v > thr) / len(te_bad)
+        tnr = sum(1 for v in te_ok if v <= thr) / len(te_ok)
+    else:
+        tpr = sum(1 for v in te_ok if v > thr) / len(te_ok)
+        tnr = sum(1 for v in te_bad if v <= thr) / len(te_bad)
+    test_score = (tpr + tnr) / 2
+
+    if test_score >= 0.60:
+        verdict = "generalized to tasks it never saw"
+    elif test_score >= 0.55:
+        verdict = "weak task-transfer — barely above chance"
+    else:
+        verdict = ("did NOT transfer to unseen tasks — the signal may be "
+                   "detecting which task it is, not whether the answer is "
+                   "wrong")
+    return {
+        "ran": True,
+        "n_tasks": len(by_task), "n_fail_tasks": len(fail_tasks),
+        "n_test_tasks": len(test_tasks), "n_test_fail_tasks": n_te_ft,
+        "n_train_failures": n_tr_f, "n_test_failures": n_te_f,
+        "selected_signal": sig, "direction": direction,
+        "threshold_from_train": round(thr, 4),
+        "train_balanced_accuracy": round(train_score, 3),
+        "test_balanced_accuracy": round(test_score, 3),
+        "chance": 0.5, "verdict": verdict,
+        "note": (
+            "The split is by task: every generation of a held-out task was "
+            "excluded from selection and fitting. This is the check for "
+            "'does the signal apply to new questions', which record-level "
+            "holdout cannot answer. With few failing tasks this number is "
+            "low-power — a pass is meaningful, a fail means 'not proven', "
+            "not 'proven false'."
+        ),
+    }
+
+
 # ─── When is a signal available, and what is it therefore worth? ────────────
 # This is the difference between a signal that saves a test and one that saves
 # a generation. `first10_max` is computable after ten tokens: a bail rule on it
@@ -2570,6 +2685,7 @@ def phase3_analyze(probe_results, intervention_results, model_label):
                                              "worth combining (|d| >= 0.2)."})
 
     profile["holdout_validation"] = holdout_validate(probe_results)
+    profile["task_holdout_validation"] = task_holdout_validate(probe_results)
     profile["rule_recommendation"] = (recommend_rules(probe_results, _cands)
                                       if _cands else
                                       {"ran": False,
@@ -2916,6 +3032,30 @@ def phase4_recommend(profile, model_label):
         lines.append("-" * 40)
         lines.append(f"  Not run: {hv.get('reason')}")
         lines.append("")
+
+    # Task-level holdout — the "does it apply to new questions" check. The
+    # record-level split above cannot answer that: a held-out generation can
+    # come from the same task as a training one, so a signal detecting task
+    # identity (not wrongness) would pass it.
+    thv = profile.get("task_holdout_validation") or {}
+    lines.append("TASK-LEVEL HOLDOUT (new-task transfer)")
+    lines.append("-" * 40)
+    if thv.get("ran") and thv.get("selected_signal"):
+        lines.append(f"  Split: {thv['n_fail_tasks']} failing tasks / "
+                     f"{thv['n_test_tasks']} tasks held out "
+                     f"({thv['n_test_fail_tasks']} of them failing)")
+        lines.append(f"  Selected on training tasks: "
+                     f"{thv['selected_signal']} ({thv.get('direction')})")
+        lines.append(f"  Balanced accuracy: "
+                     f"train {thv.get('train_balanced_accuracy')} -> "
+                     f"test {thv.get('test_balanced_accuracy')}  "
+                     f"(chance 0.5)")
+        lines.append(f"  Verdict: {thv['verdict']}")
+    elif thv.get("ran") is False:
+        lines.append(f"  Not run: {thv.get('reason')}")
+    else:
+        lines.append("  Nothing selected on the training tasks.")
+    lines.append("")
 
     # How to use this model's signal
     rr = profile.get("rule_recommendation") or {}

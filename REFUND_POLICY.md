@@ -35,7 +35,7 @@ threshold that will not hold up.
 A `none` verdict with the statistics behind it is a delivered result: it
 tells you that building an entropy gate for that model would be spending
 compute to buy nothing, and it tells you how much more data it would take
-to be sure. That is worth $29 on its own — it is cheaper than finding out
+to be sure. That is worth the price on its own — it is cheaper than finding out
 the slow way.
 
 What is **not** a delivered result is a run that tells you nothing at

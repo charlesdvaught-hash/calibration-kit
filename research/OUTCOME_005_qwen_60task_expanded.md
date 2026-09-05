@@ -54,10 +54,35 @@ On the seed-77 replication (restricted scan, 7 tests):
   7-test correction (p_adj=0.063). **Borderline replication.**
 - `max_entropy`: d=−0.435, p=0.084 — same direction, under the bar.
 
+## Part D — the task-transfer check (added after a review challenge)
+
+A later question exposed a hole in the record-level holdout: it splits
+generations, not tasks, so a held-out record can come from a task the
+training half also contains. A signal detecting *task identity* rather
+than wrongness passes that check while being useless on a new task. A
+task-level holdout (whole tasks excluded from selection and fitting) was
+added to the pipeline and applied to these raws via `reanalyze`:
+
+- **Qwen:** nothing survived selection on training tasks — 13 failing
+  tasks cannot clear the corrected bar with ~9 in training. The
+  record-level finding (`plateau_start_quartile`) is therefore proven for
+  this bank only; task-transfer is *unproven*, not refuted.
+- **Granite:** `margin_mean` was selected on training tasks at 0.87
+  balanced accuracy and scored **0.47 — below chance — on the 18 held-out
+  tasks**. A textbook case of the failure mode: real-looking effect,
+  zero transfer.
+
+**Consequence for the claims:** no signal in the kit has demonstrated
+transfer to tasks outside its calibration bank. At this bank size the
+test is low-power, so the correct statement is "not yet demonstrated",
+not "demonstrated absent". The profile now always reports both
+`holdout_validation` (record-level) and `task_holdout_validation`
+(task-level), and reports say which question each answers.
+
 ## The honest summary
 
-- Qwen on the 60-task bank: **usable signal, yes — but weaker, different
-  in kind, and less certain than the 18-task story.** The direction that
+- Qwen on the 60-task bank: **a signal survives record-level validation,
+  but task-transfer is unproven** — see Part D. The direction that
   survives is "high entropy / presence of a sustained-uncertainty plateau
   predicts failure" — the opposite shape claim from the 18-task
   early-spike result. Two independent samples agree on direction and

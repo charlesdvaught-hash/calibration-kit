@@ -451,8 +451,8 @@ survives.
 
 | model | bank | probes (unique) | failures | usable signal | recoverable |
 |---|---|---|---|---|---|
-| Qwen3-4B-Instruct-2507 (Q5_K_L) | 60-task | 108 | 20 | **yes** — `max_entropy`/plateau, high=bad (d≈−1.0; borderline replication) | 11/20 |
-| granite-4.1-3b (Q5_K_M) | 60-task | 60 | 8 | none — underpowered (MDE d≥1.06) | 4/8 |
+| Qwen3-4B-Instruct-2507 (Q5_K_L) | 60-task | 108 | 20 | yes at record level — `max_entropy`/plateau, high=bad; **task-transfer unproven** | 11/20 |
+| granite-4.1-3b (Q5_K_M) | 60-task | 60 | 8 | none — underpowered (MDE d≥1.06); task-level check: below chance | 4/8 |
 | Qwen3-4B-Instruct-2507 (Q5_K_L) | 18-task (superseded) | 180 ×3 | 32–33 | yes — early-window, replicated *on that bank only* | 30/33 |
 | granite-4.1-3b (Q5_K_M) | 18-task (superseded) | 108 | 29 | none, at MDE d≥0.61 | 18/29 |
 | mini-coder-4b (Q8_0) | 18-task (superseded) | 36 | 11 | none | 4/11 |
@@ -597,9 +597,12 @@ What calibration does NOT do:
 
 ## Pricing
 
-**$29, one time.** That buys the kit and collaborator access to the private
-repository, so updates arrive with `git pull`. No subscription, no seats,
-no usage metering.
+**$59.99, one time** — with launch pricing for early buyers (see the store
+page for the current early-bird discount). That buys the kit and
+collaborator access to the private repository, so updates arrive with
+`git pull`. No subscription, no seats, no usage metering.
+
+**[Buy it here →](https://buy.polar.sh/polar_cl_oPEsqZL29Nvuo6oX0GRF1DHDXgE75NOFAmy7V3oAjcU)**
 
 Sold through [Polar](https://polar.sh), which is the merchant of record —
 they handle payment and sales tax, and your purchase triggers the GitHub
