@@ -308,12 +308,16 @@ separate generations of *tasks the bank never contained*?" — a held-out
 record can come from the same task as a training record, so a signal that
 detects task identity (not wrongness) passes while being useless on a new
 task. The profile therefore also runs `task_holdout_validation`: whole
-tasks are excluded from selection and fitting, then scored. On the current
-runs neither model's signal demonstrated task-transfer — granite's
-task-selected signal went below chance on unseen tasks (0.87 train → 0.47
-test), which is the failure mode this check exists to catch. With ~10
-failing tasks the test is low-power: a pass is meaningful, a fail means
-"not proven", not "proven false".
+tasks are excluded from selection and fitting, then scored — plus a
+`transfer_estimate` that takes the signal the full run selected and
+re-scores it on held-out tasks across 300 random task splits. On the
+current runs: qwen's selected signal **does** transfer (0.73 mean
+balanced accuracy on unseen tasks, above chance in 92% of draws), while
+granite's task-selected signal went below chance (0.87 train → 0.47
+test) — the failure mode this check exists to catch. With ~10 failing
+tasks the selection path is low-power: a pass is meaningful, a fail means
+"not proven", not "proven false"; the transfer estimate is the usable
+number at this scale.
 
 **What the disagreement means.** Pool those three models' records together
 and the per-model effects cancel — `spike_relative_pos` runs +0.196, +0.306

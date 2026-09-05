@@ -6,7 +6,7 @@
     "deterministic": false
   },
   "model_label": "granite",
-  "calibration_date": "2026-09-05 12:18",
+  "calibration_date": "2026-09-05 12:24",
   "n_probe_runs": 60,
   "n_probe_rows_before_dedup": 60,
   "n_failures": 8,
@@ -52,7 +52,7 @@
     "test_balanced_accuracy": 0.469,
     "chance": 0.5,
     "verdict": "did NOT transfer to unseen tasks \u2014 the signal may be detecting which task it is, not whether the answer is wrong",
-    "note": "The split is by task: every generation of a held-out task was excluded from selection and fitting. This is the check for 'does the signal apply to new questions', which record-level holdout cannot answer. With few failing tasks this number is low-power \u2014 a pass is meaningful, a fail means 'not proven', not 'proven false'."
+    "note": "The split is by task: every generation of a held-out task was excluded from selection and fitting. This is the check for 'does the signal apply to new questions', which record-level holdout cannot answer. With few failing tasks this number is low-power \u2014 a pass is meaningful, a fail means 'not proven', not 'proven false'. If a signal was selected on the full run, transfer_estimate also shows how often THAT signal separates unseen tasks over 300 random task splits \u2014 it answers 'does the discovered signal travel', which selection-based validation cannot answer at this scale."
   },
   "rule_recommendation": {
     "bail": {

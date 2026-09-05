@@ -1590,7 +1590,8 @@ def holdout_validate(probe_results):
     }
 
 
-def task_holdout_validate(probe_results, seed=20260904, test_frac=0.3):
+def task_holdout_validate(probe_results, seed=20260904, test_frac=0.3,
+                          overall_best=None):
     """Like holdout_validate, but the split is by TASK, not by record.
 
     The record-level split answers "does the signal separate new
@@ -1630,25 +1631,88 @@ def task_holdout_validate(probe_results, seed=20260904, test_frac=0.3):
     n_te_f = sum(1 for r in test if not r["ok"])
     n_te_ft = len([t for t in test_tasks
                    if any(not r["ok"] for r in by_task[t])])
+    base = {
+        "ran": True,
+        "n_tasks": len(by_task), "n_fail_tasks": len(fail_tasks),
+        "n_test_tasks": len(test_tasks), "n_test_fail_tasks": n_te_ft,
+        "n_train_failures": n_tr_f, "n_test_failures": n_te_f,
+    }
+
+    # Repeated task-grouped splits for the signal the FULL run selected.
+    # One random split is a coin flip with ~10 failing tasks; repeating it
+    # estimates how often the discovered signal still separates unseen
+    # tasks. Caveat recorded in the note: the signal was chosen on all the
+    # data, so this estimates transfer of a known signal, not unbiased
+    # selection — the strict path below still answers the harder question.
+    transfer = None
+    if overall_best and overall_best.get("signal"):
+        sig = overall_best["signal"]
+        direction = overall_best.get("direction") or "high=bad"
+        scores = []
+        import random as _r2, statistics as _st
+        rr = _r2.Random(seed + 7)
+        order = sorted(by_task)
+        for _ in range(300):
+            rr.shuffle(order)
+            te_set = set(order[:max(4, int(round(len(order) * test_frac)))])
+            tr = [x for t in order if t not in te_set for x in by_task[t]]
+            te = [x for t in order if t in te_set for x in by_task[t]]
+            tr_ok = [x["entropy"][sig] for x in tr
+                     if x["ok"] and sig in x["entropy"]]
+            tr_bad = [x["entropy"][sig] for x in tr
+                      if not x["ok"] and sig in x["entropy"]]
+            te_ok = [x["entropy"][sig] for x in te
+                     if x["ok"] and sig in x["entropy"]]
+            te_bad = [x["entropy"][sig] for x in te
+                      if not x["ok"] and sig in x["entropy"]]
+            if len(tr_bad) < 3 or not te_bad or len(te_ok) < 2:
+                continue
+            thr = (_st.mean(tr_ok) + _st.mean(tr_bad)) / 2
+            if direction == "high=bad":
+                tpr = sum(1 for v in te_bad if v > thr) / len(te_bad)
+                tnr = sum(1 for v in te_ok if v <= thr) / len(te_ok)
+            else:
+                tpr = sum(1 for v in te_ok if v > thr) / len(te_ok)
+                tnr = sum(1 for v in te_bad if v <= thr) / len(te_bad)
+            scores.append((tpr + tnr) / 2)
+        if scores:
+            scores.sort()
+            transfer = {
+                "signal": sig, "direction": direction,
+                "n_splits": len(scores),
+                "mean_balanced_accuracy": round(_st.mean(scores), 3),
+                "p5": round(scores[int(0.05 * len(scores))], 3),
+                "p95": round(scores[min(len(scores) - 1,
+                                        int(0.95 * len(scores)))], 3),
+                "frac_above_chance": round(
+                    sum(s > 0.5 for s in scores) / len(scores), 2),
+            }
+
     if len(fail_tasks) < 6 or n_tr_f < 5 or n_te_f < 2 or len(test) < 8:
-        return {
+        out = dict(base)
+        out.update({
             "ran": False,
-            "reason": (f"task-level holdout needs several distinct failing "
+            "reason": (f"task-level selection needs several distinct failing "
                        f"tasks (this run has {len(fail_tasks)} failing tasks "
                        f"out of {len(by_task)}). Task-transfer cannot be "
                        f"demonstrated at this scale — treat any usable "
                        f"signal as proven for THIS bank only."),
-        }
+        })
+        if transfer:
+            out["transfer_estimate"] = transfer
+        return out
 
     rows, best = scan_signals(train)
+    def _out(**kw):
+        d = dict(base)
+        if transfer:
+            d["transfer_estimate"] = transfer
+        d.update(kw)
+        return d
+
     if not best:
-        return {
-            "ran": True,
-            "n_fail_tasks": len(fail_tasks), "n_test_tasks": len(test_tasks),
-            "n_train_failures": n_tr_f, "n_test_failures": n_te_f,
-            "selected_signal": None,
-            "verdict": "nothing selected on the training tasks",
-        }
+        return _out(selected_signal=None,
+                    verdict="nothing selected on the training tasks")
 
     sig, direction = best["signal"], best["direction"]
     tr_ok = [r["entropy"][sig] for r in train
@@ -1657,16 +1721,16 @@ def task_holdout_validate(probe_results, seed=20260904, test_frac=0.3):
               if not r["ok"] and sig in r["entropy"]]
     thr, train_score = fit_threshold(tr_ok, tr_bad, direction)
     if thr is None:
-        return {"ran": True, "selected_signal": sig,
-                "verdict": "no threshold could be fitted on the training tasks"}
+        return _out(selected_signal=sig,
+                    verdict="no threshold could be fitted on the training tasks")
 
     te_ok = [r["entropy"][sig] for r in test
              if r["ok"] and sig in r["entropy"]]
     te_bad = [r["entropy"][sig] for r in test
               if not r["ok"] and sig in r["entropy"]]
     if len(te_ok) < 2 or len(te_bad) < 2:
-        return {"ran": True, "selected_signal": sig,
-                "verdict": "held-out tasks had too few of one class to score"}
+        return _out(selected_signal=sig,
+                    verdict="held-out tasks had too few of one class to score")
 
     if direction == "high=bad":
         tpr = sum(1 for v in te_bad if v > thr) / len(te_bad)
@@ -1684,25 +1748,25 @@ def task_holdout_validate(probe_results, seed=20260904, test_frac=0.3):
         verdict = ("did NOT transfer to unseen tasks — the signal may be "
                    "detecting which task it is, not whether the answer is "
                    "wrong")
-    return {
-        "ran": True,
-        "n_tasks": len(by_task), "n_fail_tasks": len(fail_tasks),
-        "n_test_tasks": len(test_tasks), "n_test_fail_tasks": n_te_ft,
-        "n_train_failures": n_tr_f, "n_test_failures": n_te_f,
-        "selected_signal": sig, "direction": direction,
-        "threshold_from_train": round(thr, 4),
-        "train_balanced_accuracy": round(train_score, 3),
-        "test_balanced_accuracy": round(test_score, 3),
-        "chance": 0.5, "verdict": verdict,
-        "note": (
+    out = _out(
+        selected_signal=sig, direction=direction,
+        threshold_from_train=round(thr, 4),
+        train_balanced_accuracy=round(train_score, 3),
+        test_balanced_accuracy=round(test_score, 3),
+        chance=0.5, verdict=verdict)
+    out["note"] = (
             "The split is by task: every generation of a held-out task was "
             "excluded from selection and fitting. This is the check for "
             "'does the signal apply to new questions', which record-level "
             "holdout cannot answer. With few failing tasks this number is "
             "low-power — a pass is meaningful, a fail means 'not proven', "
-            "not 'proven false'."
-        ),
-    }
+            "not 'proven false'. If a signal was selected on the full run, "
+            "transfer_estimate also shows how often THAT signal separates "
+            "unseen tasks over 300 random task splits — it answers 'does the "
+            "discovered signal travel', which selection-based validation "
+            "cannot answer at this scale."
+        )
+    return out
 
 
 # ─── When is a signal available, and what is it therefore worth? ────────────
@@ -2685,7 +2749,8 @@ def phase3_analyze(probe_results, intervention_results, model_label):
                                              "worth combining (|d| >= 0.2)."})
 
     profile["holdout_validation"] = holdout_validate(probe_results)
-    profile["task_holdout_validation"] = task_holdout_validate(probe_results)
+    profile["task_holdout_validation"] = task_holdout_validate(
+        probe_results, overall_best=best_signal)
     profile["rule_recommendation"] = (recommend_rules(probe_results, _cands)
                                       if _cands else
                                       {"ran": False,
@@ -3055,6 +3120,15 @@ def phase4_recommend(profile, model_label):
         lines.append(f"  Not run: {thv.get('reason')}")
     else:
         lines.append("  Nothing selected on the training tasks.")
+    tr = thv.get("transfer_estimate")
+    if tr:
+        lines.append(
+            f"  Transfer of the run's selected signal "
+            f"({tr['signal']}, {tr['direction']}): "
+            f"mean {tr['mean_balanced_accuracy']} balanced accuracy on unseen "
+            f"tasks over {tr['n_splits']} task splits "
+            f"[{tr['p5']}–{tr['p95']}], above chance in "
+            f"{int(tr['frac_above_chance'] * 100)}% of draws.")
     lines.append("")
 
     # How to use this model's signal

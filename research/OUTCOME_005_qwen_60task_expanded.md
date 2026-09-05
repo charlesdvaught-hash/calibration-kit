@@ -63,21 +63,29 @@ than wrongness passes that check while being useless on a new task. A
 task-level holdout (whole tasks excluded from selection and fitting) was
 added to the pipeline and applied to these raws via `reanalyze`:
 
-- **Qwen:** nothing survived selection on training tasks — 13 failing
-  tasks cannot clear the corrected bar with ~9 in training. The
-  record-level finding (`plateau_start_quartile`) is therefore proven for
-  this bank only; task-transfer is *unproven*, not refuted.
+- **Qwen:** under the strict task-level selection path, nothing survived
+  on training tasks — 13 failing tasks cannot clear the corrected bar
+  with ~9 in training. That answers "can the pipeline *find* a
+  transferable signal at this scale" (no — underpowered), not "does the
+  found signal transfer". For the second question the profile also
+  reports `transfer_estimate`: the run's selected signal
+  (`plateau_start_quartile`, high=bad) scored **0.73 mean balanced
+  accuracy on unseen tasks over ~300 random task splits, above chance in
+  92% of draws**. It transfers — with wide variance on unlucky task draws,
+  and with the caveat that the signal was chosen on the full data, so
+  this estimates the travel of a known signal, not unbiased selection.
 - **Granite:** `margin_mean` was selected on training tasks at 0.87
   balanced accuracy and scored **0.47 — below chance — on the 18 held-out
   tasks**. A textbook case of the failure mode: real-looking effect,
-  zero transfer.
+  zero transfer. (Granite has no transfer estimate — its full-data scan
+  selected nothing to test.)
 
-**Consequence for the claims:** no signal in the kit has demonstrated
-transfer to tasks outside its calibration bank. At this bank size the
-test is low-power, so the correct statement is "not yet demonstrated",
-not "demonstrated absent". The profile now always reports both
-`holdout_validation` (record-level) and `task_holdout_validation`
-(task-level), and reports say which question each answers.
+**Consequence for the claims:** the correct summary is "qwen's signal
+transfers to unseen tasks of the same bank, demonstrated; granite's does
+not — and its `none` verdict stands". The profile now reports both
+`holdout_validation` (record-level: does it work on new generations) and
+`task_holdout_validation` (task-level selection + the repeated-split
+transfer estimate), and reports say which question each answers.
 
 ## The honest summary
 

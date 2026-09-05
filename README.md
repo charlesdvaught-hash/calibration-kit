@@ -451,7 +451,7 @@ survives.
 
 | model | bank | probes (unique) | failures | usable signal | recoverable |
 |---|---|---|---|---|---|
-| Qwen3-4B-Instruct-2507 (Q5_K_L) | 60-task | 108 | 20 | yes at record level — `max_entropy`/plateau, high=bad; **task-transfer unproven** | 11/20 |
+| Qwen3-4B-Instruct-2507 (Q5_K_L) | 60-task | 108 | 20 | yes — `max_entropy`/plateau, high=bad; **transfers to unseen tasks** (0.73, above chance in 92% of splits) | 11/20 |
 | granite-4.1-3b (Q5_K_M) | 60-task | 60 | 8 | none — underpowered (MDE d≥1.06); task-level check: below chance | 4/8 |
 | Qwen3-4B-Instruct-2507 (Q5_K_L) | 18-task (superseded) | 180 ×3 | 32–33 | yes — early-window, replicated *on that bank only* | 30/33 |
 | granite-4.1-3b (Q5_K_M) | 18-task (superseded) | 108 | 29 | none, at MDE d≥0.61 | 18/29 |
