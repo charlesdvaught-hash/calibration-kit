@@ -461,8 +461,10 @@ def render_entropy_signal(profile: Dict[str, Any], fmt: str) -> str:
                     f"-- do not act on it."
                 )
         else:
-            lines.append(f"Signal: max_entropy (separation {sep:.2f})")
-            lines.append(f"Direction: {direction}")
+            sig = st.get("signal") or "max_entropy"
+            sig_dir = st.get("direction") or direction
+            lines.append(f"Signal: {sig} (separation {sep:.2f})")
+            lines.append(f"Direction: {sig_dir}")
             lines.append(f"Threshold: {thresh:.4f} "
                          f"(balanced accuracy {accuracy:.2f}, chance 0.50)")
             lines.append(f"Permutation p: {ed.get('permutation_p', 'n/a')}, "

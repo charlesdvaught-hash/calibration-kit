@@ -1,5 +1,66 @@
 # Changelog
 
+## 2026.09.05 (later) — one pass now captures everything the output distribution can tell you
+
+The signal search's job is to find *this* model's tell, not to test a list
+of expected tells. Until now the scan covered ~30 statistics derived mostly
+from one series: top-20-cropped entropy. The collector now records every
+distribution-level signal the logits can support in the same single
+generation pass — nothing below costs an extra token of GPU time:
+
+- **Full-vocabulary entropy** alongside the top-20 crop — the mass leaking
+  past the crop is itself a candidate.
+- **Commitment curve**: true probability mass of the top-1, top-5 and
+  top-20 tokens (not crop-renormalized).
+- **KL-divergence series**: step-to-step `KL(p_t ‖ p_{t−1})` (belief
+  revision), `KL(p_t ‖ uniform)`, and `KL(p_t ‖ running centroid)`
+  (excursions from the generation's own mean).
+- **Sampled-token surprisal and rank** — which token was actually chosen
+  and how unexpected it was, computed in-processor from the previous
+  step's stored logits (the response `logprobs` field would have required
+  `logits_all=True` at model load; this way costs nothing).
+- **Structural-token entropy** — uncertainty leaking into punctuation and
+  formatting, summarized separately.
+- **Thinking-phase split (EAT).** When a thinking-close marker token is
+  emitted, every series is also summarized over the thinking region and
+  the answer region separately — pooling the two phases averages away the
+  structure a signature may live in. Marker detection is id-based and only
+  armed when the tag is a single special token, so a tokenizer that splits
+  the tag cannot set a false boundary.
+
+Every new field is automatically a tested, Benjamini-Hochberg-corrected
+candidate — the scan now covers **~170 statistics** instead of ~30. A wider
+search means a higher corrected bar for each candidate, which is the honest
+direction: the report language reflects that a `none` after a wide scan has
+earned more confidence, not less. Downsampled (32-point) copies of every
+per-token series are stored in the raw run file, so a statistic invented
+later is a `reanalyze` away — zero GPU.
+
+Also in this change:
+
+- **Custom task files.** `--tasks my_tasks.json` on `calibrate.py run` and
+  `estimate`, plus `calibrate.py validate-tasks` — every custom task's
+  reference implementation is proven against its own tests in the sandbox
+  before any GPU time is spent, and a file with a wrong expected value is
+  refused outright. `--tasks-mode extend` mixes custom tasks with the
+  bank. The task file's content hash goes into the profile and the
+  checkpoint signature. Schema and rules: `CUSTOM_TASKS.md`.
+- **`federation.py` contains no network code at all now.** The
+  `CALIBRATION_KIT_WEBHOOK_URL` opt-in POST was removed entirely — under
+  the Polar storefront there is no endpoint, and "no network code" is
+  easier for a buyer to verify than "opt-in network code."
+- **The Phase-3 recovery-rate bug is fixed.** It summed per-strategy
+  recoveries over total failures, counting one failure once per strategy
+  that fixed it — 190.9% on the qwen profile. It now unions the recovered
+  failure keys; the same profile correctly reports 90.9%.
+- **Backend limits are documented, not implied.** Techniques needing
+  intermediate-layer hidden states (logit lens, linear probes) are
+  unavailable through llama.cpp/GGUF and are explicitly not claimed.
+- `SECURITY.md` is new; `LICENSE.md` no longer describes a phone-home
+  sequence or webhook that do not exist.
+- `PIPELINE_VERSION` bumped to 2026.09.05 — old checkpoints will not mix
+  with runs on the new capture.
+
 ## 2026.09.05 — the task bank goes from 18 to 60, and every answer in it is verified
 
 The task count was the ceiling on every statistic the kit produces. At
@@ -52,9 +113,9 @@ Payments.
 - `federation.py` no longer validates a license key and no longer POSTs
   anywhere. It writes the sanitized contribution to
   `contribution_track_A.json` / `contribution_track_B.json` and tells you to
-  open a pull request or an issue with it. Setting
-  `CALIBRATION_KIT_WEBHOOK_URL` opts into a POST as well; unset — the
-  default — means no network call is made at any point.
+  open a pull request or an issue with it. (The short-lived
+  `CALIBRATION_KIT_WEBHOOK_URL` opt-in was later removed entirely — the
+  file now contains no network code at all.)
 - The license's "our backend rejects payloads without a valid key" clause is
   gone, because there is no backend to describe.
 - `SUPPORT.md` and `REFUND_POLICY.md` are new: response window, what support

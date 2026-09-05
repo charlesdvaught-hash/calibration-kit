@@ -107,6 +107,13 @@ three independent samples, pre-registered before the confirming data existed:
 | `q_argmax` | high=good | +0.634 | **+0.821** | 0.00005 |
 | `q1_over_mean` | high=bad | −0.665 | **−0.630** | 0.0010 |
 
+**Scoped to the 18-task bank.** On the 60-task bank (two independent
+samples, 2026-09-05) these directions held but significance did not
+replicate — the signature is a property of the model *and the task
+distribution*, not the model alone. See `research/OUTCOME_005`. On the
+60-task bank the surviving signal was different: `max_entropy`/`plateau`
+(high=bad, d≈−1.0).
+
 A correct generation opens with a brief sharp burst of genuine uncertainty and
 then settles; an incorrect one opens flat and uniformly committed. **Early
 confidence predicts wrongness.**
@@ -150,14 +157,18 @@ CHANGELOG.md.
 
 ## Built to keep improving
 
-This kit ships with 9 known entropy signals and 7 known interventions. That
-is not a claim that those 9 and 7 are exhaustive — it's a starting point.
+This kit ships with ~170 candidate statistics captured in a single
+generation pass (entropy cropped and full-vocab, surprisal, KL series,
+commitment mass, trajectory shape, thinking-phase splits) and 7 known
+interventions. That is not a claim that they are exhaustive — it's a
+starting point.
 `core_sweep.py`'s reflective prompts exist specifically to push the host
 agent past what's already coded: investigate the raw profile JSON, look for
 signal interactions the automated exporter didn't surface, and if your
-model responds to a pattern none of the 9 signals capture, that is the
-interesting outcome of a calibration run, not a failure to find one of the
-known 9. `federation.py` exists to receive exactly that — a genuine code
+model responds to a pattern none of the candidates capture, that is the
+interesting outcome of a calibration run, not a failure. The task set is
+yours too: `calibrate.py run --tasks my_tasks.json` calibrates on the
+buyer's own pass/fail tasks (see CUSTOM_TASKS.md). `federation.py` exists to receive exactly that — a genuine code
 change, not just a config tweak — gated behind a mandatory human y/n before
 anything leaves the machine. Verified improvements get folded into future
 releases; buyers keep ongoing access through the private repo their purchase

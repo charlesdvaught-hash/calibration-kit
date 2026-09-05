@@ -1003,6 +1003,10 @@ INTERVENTIONS = [
     "decompose",         # architect breaks into steps
 ]
 
+# Interventions that cannot run without an architect model loaded.
+ARCH_INTERVENTIONS = {"arch_design", "arch_trace_short", "arch_trace_long",
+                      "decompose"}
+
 def phase2_interventions(coder_llm, coder_config, arch_llm, arch_config, failures,
                          ck=None):
     """Try every intervention on every failure. Returns list of intervention records.
@@ -1035,7 +1039,9 @@ def phase2_interventions(coder_llm, coder_config, arch_llm, arch_config, failure
               f"({fail['passed']}/{fail['total']}, {fail['error_type']})", flush=True)
 
         for intervention in INTERVENTIONS:
-            if intervention.startswith("arch_") and arch_llm is None:
+            # decompose is architect-driven too — the arch_ prefix check used
+            # to miss it and crash on a None architect every failure.
+            if intervention in ARCH_INTERVENTIONS and arch_llm is None:
                 print(f"    {intervention}: SKIP (no architect)", flush=True)
                 continue
 
@@ -3136,6 +3142,8 @@ def phase4_recommend(profile, model_label):
     lines.append("-" * 40)
     ed_dir = ed["direction"]
     st_thresh = st["threshold"]
+    st_sig = st.get("signal") or "max_entropy"
+    st_dir = st.get("direction") or ed_dir
     lines.append(f"  Creation (initial gen):")
     if not st.get("usable", True) or st_thresh is None:
         lines.append(f"    - No entropy gate for this model. "
@@ -3144,12 +3152,17 @@ def phase4_recommend(profile, model_label):
                      f"below. This is a result, not a gap: an entropy gate "
                      f"here would cost compute and buy nothing.")
     else:
-        lines.append(f"    - Use calibrated spike_threshold={st_thresh} ({ed_dir})")
-    if ed_dir == "high=bad":
-        lines.append(f"    - If max_entropy > {st_thresh}, discard and regen at retry temp")
-    elif ed_dir == "high=good":
-        lines.append(f"    - If max_entropy < {st_thresh}, discard and regen (low entropy = bad for this model)")
-    elif ed_dir == "none":
+        # The rule names the signal it was fitted on — printing max_entropy
+        # here when the calibrated signal is something else (e.g.
+        # plateau_start_quartile, whose values are -1..3) would hand the
+        # buyer a nonsense rule.
+        lines.append(f"    - Use calibrated gate: signal={st_sig} "
+                     f"threshold={st_thresh} ({st_dir})")
+        if st_dir == "high=bad":
+            lines.append(f"    - If {st_sig} > {st_thresh}, discard and regen at retry temp")
+        elif st_dir == "high=good":
+            lines.append(f"    - If {st_sig} < {st_thresh}, discard and regen (low = bad for this model)")
+    if ed_dir == "none" and not st.get("usable"):
         lines.append(f"    - Entropy is NOT a useful signal for this model; skip spike detection")
     lines.append(f"  Coding (main approach):")
     lines.append(f"    - Initial gen with interface block (condition B)")

@@ -64,17 +64,17 @@ The grant-back obligation is triggered ONLY when ALL of these are true:
 **No grant-back is owed for modifications that do not outperform the baseline,
 or for modifications you never run through `federation.py`.**
 
-## 3. No Telemetry Without Approval
+## 3. No Telemetry
 
-- The software transmits **zero telemetry** during active execution (Phases 1-2)
-- Phone-home is strictly blocked until Phase 3 and Phase 4 complete
-- The phone-home sequence requires a **human y/n keyboard input** at a visible
-  CLI prompt before any data touches the network
+- The software contains **no network code** — not gated, not opt-in: there
+  is no code path that opens a socket
+- `federation.py` writes the sanitized contribution to a local file and
+  stops there. Sending it is an act the licensee performs deliberately, by
+  opening a pull request or an issue
+- The Track A / Track B choice is a **human y/n keyboard input** at a
+  visible CLI prompt before any file is written
 - If the user declines (Track B), only the anonymized 4-sentence summary is
   written out
-- There is no backend. `federation.py` writes the sanitized contribution to a
-  local file; sending it is an act the licensee performs deliberately, by
-  opening a pull request or an issue
 
 ## 4. Boundary Isolation
 

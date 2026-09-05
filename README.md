@@ -57,9 +57,10 @@ guesses — just what your model actually did on calibration tasks.
 
 The kit doesn't just hand you fixed settings — it walks your agent through
 finding its own, reasoning over its own model's calibration data. The
-reflective step (`core_sweep.py`) pushes past the 9 built-in entropy
-signals and 7 interventions toward whatever pattern your specific model
-actually responds to. If your agent finds something the kit doesn't
+reflective step (`core_sweep.py`) pushes past the ~170 candidate
+statistics already captured in a single generation pass and the 7
+interventions toward whatever pattern your specific model actually
+responds to. If your agent finds something the kit doesn't
 already know, that's the interesting result, not a dead end: a human-gated
 submission flow (`federation.py`) sends it back — benchmarked, sanitized,
 nothing leaves your machine at all — and verified improvements get folded
@@ -91,10 +92,10 @@ python calibrate.py run --model your-model.gguf
 # 6. Export the analysis your agent reads
 python calibrate.py export --profile _calibration_<label>.json --output AgentAnalysis.md
 
-# 8. Render the same findings as a page you can look at
+# 7. Render the same findings as a page you can look at
 python calibrate.py report --profile _calibration_<label>.json
 
-# 9. Drop AgentAnalysis.md into your project root.
+# 8. Drop AgentAnalysis.md into your project root.
 #    Your agent reads it automatically.
 ```
 
@@ -117,7 +118,8 @@ old runs stay comparable with new ones.
 ### One model is enough
 
 **You do not need two models.** The architect is optional and always was, and
-measured against the runs in `examples/` it is worth about three percent:
+measured against the 18-task runs in `examples/` it is worth about three
+percent:
 
 | model | recoverable, all 7 strategies | recoverable, coder-only 3 | needs the architect |
 |---|---|---|---|
@@ -425,10 +427,18 @@ existed:
 
 Effect sizes held to within 0.04 across independent samples.
 
-**What it means:** a correct generation opens with a brief sharp burst of
-genuine uncertainty — the model weighing alternatives — then settles. An
-incorrect one opens flat and uniformly committed. Early confidence predicts
-*wrongness*.
+**Update, 2026-09-05 — scoped to the task set.** On the 60-task bank (two
+independent samples), those directions held but significance did not
+replicate; the signal that survived was different (`max_entropy` /
+`plateau_start_quartile`, high=bad, d≈−1.0). The signature turned out to
+be a property of the model *and the task distribution*, not the model
+file alone — which is the kit's own premise operating on its own history.
+Full record: `research/OUTCOME_005_qwen_60task_expanded.md`.
+
+**What it means:** on the original task bank, a correct generation opens
+with a brief sharp burst of genuine uncertainty — the model weighing
+alternatives — then settles. An incorrect one opens flat and uniformly
+committed. Early confidence predicted *wrongness* — there.
 
 **On the exact same data**, the statistics everyone reports find nothing:
 `max_entropy` d=+0.17 (p=0.39), `mean_entropy` d=+0.15 (p=0.46). A short
@@ -439,13 +449,16 @@ survives.
 
 ### What you should expect
 
-| model | probes | failures | usable signal | recoverable |
-|---|---|---|---|---|
-| Qwen3-4B-Instruct-2507 (Q5_K_L) | 180 ×3 | 32–33 | **yes** — early-window, replicated | 30/33 |
-| granite-4.1-3b (Q5_K_M) | 108 | 29 | none, at MDE d≥0.61 | 18/29 |
-| mini-coder-4b (Q8_0) | 36 | 11 | none | 4/11 |
+| model | bank | probes (unique) | failures | usable signal | recoverable |
+|---|---|---|---|---|---|
+| Qwen3-4B-Instruct-2507 (Q5_K_L) | 60-task | 108 | 20 | **yes** — `max_entropy`/plateau, high=bad (d≈−1.0; borderline replication) | 11/20 |
+| granite-4.1-3b (Q5_K_M) | 60-task | 60 | 8 | none — underpowered (MDE d≥1.06) | 4/8 |
+| Qwen3-4B-Instruct-2507 (Q5_K_L) | 18-task (superseded) | 180 ×3 | 32–33 | yes — early-window, replicated *on that bank only* | 30/33 |
+| granite-4.1-3b (Q5_K_M) | 18-task (superseded) | 108 | 29 | none, at MDE d≥0.61 | 18/29 |
+| mini-coder-4b (Q8_0) | 18-task (superseded) | 36 | 11 | none | 4/11 |
 
-One of three models has a usable entropy signal. **That is the honest number,
+On the current task bank: one model has a usable signal, one does not.
+**That is the honest number,
 and it is why you run this rather than copy someone's config.** A model with
 no signal is a real answer — it tells you not to spend compute on a gate that
 buys nothing, and you still get the repair routing, which works on all three.
@@ -480,10 +493,23 @@ designed wrong, is in `research/`.
 
 ### The examples themselves
 
-- **`qwen_agents.md` / `qwen_report.html`** — the model with a signal. Also the
-  sharpest repair result: `test_retry` recovers **18/20 logic errors (90%)**
-  and **0/13 assertion errors**. Best strategy for one error type, worst for
-  the other.
+**Current (60-task bank, expanded capture):**
+
+- **`qwen60_*`** — profile, report, AgentAnalysis, and a seed-77 replication
+  (`qwen60_seed77_*`). The model with a signal on this bank:
+  `max_entropy`/plateau, high=bad — and a clear demonstration that a
+  signature is per-model *and per-task-set*: the 18-task early-window
+  result did not replicate here.
+- **`granite60_*`** — no usable signal, underpowered at 8 failures
+  (MDE d≥1.06), with a working coder-side repair order. The `none` case,
+  delivered honestly.
+
+**Superseded (18-task bank — kept as the receipt trail):**
+
+- **`qwen_agents.md` / `qwen_report.html`** — the early-window signal that
+  replicated three times *on that bank*. Also the sharpest repair result:
+  `test_retry` recovers **18/20 logic errors (90%)** and **0/13 assertion
+  errors**.
 - **`granite_agents.md` / `granite_report.html`** — no usable signal. Repair
   routing is the output.
 - **`mini-coder-4b_agents.md` / `mini-coder-4b_report.html`** — no signal, and
