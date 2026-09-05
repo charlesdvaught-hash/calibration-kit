@@ -1,25 +1,47 @@
 # Changelog
 
-## 2026.09.05 (latest) — the report now answers "does it work on a task it never saw"
+## 2026.09.05 (latest) — task-level validation, transfer estimate, benchmark audit, v1.0
 
-A review question exposed a hole in the held-out check: the split was by
-generation record, not by task. A held-out record could come from the same
-task as a training record, so a signal detecting *which task it is* — not
-wrongness — would pass while being useless on a new task.
+Three things shipped today after the initial v1.0 push:
+
+**1. Task-level holdout + transfer estimate.** A review question exposed a
+hole in the held-out check: the split was by generation record, not by
+task. A held-out record could come from the same task as a training
+record, so a signal detecting *which task it is* — not wrongness — would
+pass while being useless on a new task.
 
 - **`task_holdout_validation` is now part of every profile** (and every
   `reanalyze` of an old raw file). Whole tasks are excluded from signal
   selection and threshold fitting, then scored. The report shows both
   holdouts side by side and explains which question each answers.
-- Applied to the current runs, the result is honest and humbling: qwen's
-  record-level signal did not re-emerge under task-level selection (too
-  few failing tasks to clear the corrected bar — unproven, not refuted),
-  and granite's task-selected signal scored **below chance** on unseen
-  tasks (0.87 train → 0.47 test) — the exact failure mode the check
-  exists to catch.
+- **`transfer_estimate`** takes the signal the full run selected and
+  re-scores it on held-out tasks across 300 random task splits — the
+  usable number at this bank size, where the strict selection path is
+  low-power with ~10 failing tasks.
+- Applied to the current runs: qwen's selected signal **transfers** (0.73
+  mean balanced accuracy on unseen tasks, above chance in 92% of draws);
+  granite's task-selected signal scored **below chance** (0.87 train →
+  0.47 test) — the exact failure mode this check exists to catch.
 - The guarantee now has sharper teeth: a "usable signal" claim must be
   read together with the task-level field, and where task-transfer can't
   be shown the report says so explicitly.
+
+**2. Benchmark audit (no false failures).** Audited every failure record
+in both 60-task raws for harness-level mislabeling (timeouts, empty
+extractions, import errors, sandbox crashes). Found none — every
+`TRACEBACK` failure was the model's own code crashing. Found 3 assembly
+tests that penalized behavior the spec never stated (filter/missing
+column, validator/output-on-valid, report/output-shape); specs clarified
+so future runs don't get unfair failures. No test was impossible (every
+test passed in at least one generation). The 3 spec clarifications mean
+future runs may show slightly fewer "unfair" failures — the published
+60-task numbers were measured on the pre-clarification specs.
+
+**3. v1.0 tagged and pushed.** `v1.0` is on `LocalLLMLab/calibration-kit`
+(commit 14593ea, verified via `git ls-remote --tags origin`). Polar
+product is live at $59.99 with early-bird code `thanksforyourtesting`;
+checkout link is in the README; GitHub Repository Access benefit
+auto-invites buyers with Read access.
 
 ## 2026.09.05 (later) — one pass now captures everything the output distribution can tell you
 

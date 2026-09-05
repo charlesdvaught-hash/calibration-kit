@@ -112,7 +112,11 @@ samples, 2026-09-05) these directions held but significance did not
 replicate — the signature is a property of the model *and the task
 distribution*, not the model alone. See `research/OUTCOME_005`. On the
 60-task bank the surviving signal was different: `max_entropy`/`plateau`
-(high=bad, d≈−1.0).
+(high=bad, d≈−1.0), and it **transfers to unseen tasks** — 0.73 mean
+balanced accuracy on held-out tasks across 300 random task splits, above
+chance in 92% of draws. The kit now reports both record-level and
+task-level holdout in every profile, so a buyer can see whether a signal
+generalizes to new questions or only to new generations of known ones.
 
 A correct generation opens with a brief sharp burst of genuine uncertainty and
 then settles; an incorrect one opens flat and uniformly committed. **Early

@@ -94,7 +94,9 @@ TASKS = [
             "and writes the matching rows as JSON. Accept args: --input <csv_path>, "
             "--column <name>, --value <val>, --output <json_path>. "
             "Print 'Filtered N rows' to stdout. "
-            "Handle missing input file with a clear error message and exit code 1."
+            "Handle missing input file with a clear error message and exit code 1. "
+            "Handle a column name that does not exist in the CSV the same way: "
+            "a clear error message and a nonzero exit code, not a crash."
         ),
         "siblings": [
             {
@@ -196,6 +198,8 @@ print('PASS')
         "task_desc": (
             "Write a CLI tool that loads records from a JSON file, groups them by a column, "
             "sums another column per group, and saves the report as JSON. "
+            "The output JSON is a plain object mapping each group name to its "
+            "sum — no wrapper keys — so an empty input file produces {}. "
             "Accept args: --input <json_path>, --group-by <column>, --sum <column>, --output <json_path>. "
             "Print 'Report saved with N groups' to stdout. "
             "Handle missing input file with exit code 1."
@@ -377,7 +381,8 @@ print('PASS')
             "and writes validation errors to an output file. "
             "Accept args: --input <json_path>, --schema <schema_path>, --output <error_path>. "
             "Exit 0 if valid, exit 1 if validation errors found. "
-            "Write the list of error strings to the output file."
+            "Always write the output file: the list of error strings, which is "
+            "an empty list when the data is valid."
         ),
         "siblings": [
             {

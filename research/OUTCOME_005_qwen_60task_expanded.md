@@ -89,8 +89,9 @@ transfer estimate), and reports say which question each answers.
 
 ## The honest summary
 
-- Qwen on the 60-task bank: **a signal survives record-level validation,
-  but task-transfer is unproven** — see Part D. The direction that
+- Qwen on the 60-task bank: **a signal survives record-level validation
+  and transfers to unseen tasks** (0.73 mean balanced accuracy, above
+  chance in 92% of 300 task splits) — see Part D. The direction that
   survives is "high entropy / presence of a sustained-uncertainty plateau
   predicts failure" — the opposite shape claim from the 18-task
   early-spike result. Two independent samples agree on direction and

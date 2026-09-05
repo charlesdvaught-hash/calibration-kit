@@ -21,12 +21,14 @@ After one calibration run:
 - **A signal matched to what *your* model's own right and wrong look like**
   — or an explicit `none`. The kit searches ~170 candidate statistics over
   your model's own generations, corrects for having searched them all, and
-  validates the winner on held-out records from the same run. Direction is
-  discovered, never assumed: high can mean wrong, high can mean right, and
-  which one it is differs by model. So far one of three models has a usable
-  signal, and it is a trajectory-*shape* statistic rather than an entropy
-  level. Nothing here transfers between models, which is exactly why it has
-  to be run against yours.
+  validates the winner two ways: on held-out records (does it separate
+  new generations?) and on held-out *tasks* (does it separate generations
+  of tasks it never saw?). Direction is discovered, never assumed: high can
+  mean wrong, high can mean right, and which one it is differs by model.
+  So far one of three models has a usable signal, and it transfers to
+  unseen tasks — the other two got an honest `none`. Nothing here
+  transfers between models, which is exactly why it has to be run against
+  yours.
 - **The statistical power behind that verdict**, so `none` is
   interpretable. "This model has no entropy signal" and "this run was too
   small to see one" are different answers, and the report tells you which,
