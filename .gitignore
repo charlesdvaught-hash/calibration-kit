@@ -9,6 +9,8 @@ _calibration_*_report.txt
 *.log
 AgentAnalysis_*.md
 BUSINESS_STRATEGY.md
+AGENTS.md
+STATUS.txt
 _ckpt_*
 
 # Exploratory scratch drivers — hardcode local paths, never shipped
