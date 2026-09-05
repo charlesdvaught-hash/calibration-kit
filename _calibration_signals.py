@@ -1,6 +1,14 @@
 import json, sys
 from collections import defaultdict
-sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+for _stream in (sys.stdout, sys.stderr):
+    # Guarded: when a process is launched with no attached console (pythonw,
+    # some Windows background-launch styles), these are None and an
+    # unguarded .reconfigure() kills the run on line 1 with a bare
+    # AttributeError in a log the user may never look at.
+    try:
+        _stream.reconfigure(encoding='utf-8', errors='replace')
+    except (AttributeError, ValueError, OSError):
+        pass
 recs = [json.loads(l) for l in open('_final_combined_v3_results.jsonl',encoding='utf-8') if l.strip()]
 
 print("=== CALIBRATION SIGNALS FROM THE DATA ===\n")

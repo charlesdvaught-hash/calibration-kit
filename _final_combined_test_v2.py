@@ -16,8 +16,21 @@ Key changes from v1:
   - 5 repeats, spike-detection on/off comparison
 """
 import sys, os, json, tempfile, subprocess, gc, time, re
+try:
+    import _sandbox
+    _SANDBOX_AVAILABLE = True
+except ImportError:
+    _SANDBOX_AVAILABLE = False
 
-sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+for _stream in (sys.stdout, sys.stderr):
+    # Guarded: when a process is launched with no attached console (pythonw,
+    # some Windows background-launch styles), these are None and an
+    # unguarded .reconfigure() kills the run on line 1 with a bare
+    # AttributeError in a log the user may never look at.
+    try:
+        _stream.reconfigure(encoding='utf-8', errors='replace')
+    except (AttributeError, ValueError, OSError):
+        pass
 
 BENCH = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BENCH)
@@ -258,8 +271,9 @@ def run_tests(code, task, tmpdir):
     for sib in task["siblings"]:
         with open(os.path.join(tmpdir, sib["filename"]), "w", encoding="utf-8") as f:
             f.write(sib["source"])
+    _emit = _sandbox.get_prelude(tmpdir) + code if _SANDBOX_AVAILABLE else code
     with open(os.path.join(tmpdir, task["wiring_file"]), "w", encoding="utf-8") as f:
-        f.write(code)
+        f.write(_emit)
     passed = 0; total = len(task["tests"]); failures = []; per_test = []
     for test_name, test_code in task["tests"]:
         test_file = os.path.join(tmpdir, f"_test_{test_name}.py")
@@ -919,7 +933,7 @@ def main():
     all_results = list(existing)
 
     # Load architect
-    arch_path = os.path.join(r"C:\Users\charl\Downloads", ARCHITECT["file"])
+    arch_path = os.path.join(os.environ.get("CALIBRATION_KIT_MODEL_DIR", os.getcwd()), ARCHITECT["file"])
     if not os.path.exists(arch_path):
         print(f"  FATAL: Architect not found: {arch_path}", flush=True)
         return
@@ -930,7 +944,7 @@ def main():
     sp.setup_model_entropy(arch_llm, ARCH_TRACE_PRESET, "architect")
 
     for cc in CODERS:
-        coder_path = os.path.join(r"C:\Users\charl\Downloads", cc["file"])
+        coder_path = os.path.join(os.environ.get("CALIBRATION_KIT_MODEL_DIR", os.getcwd()), cc["file"])
         if not os.path.exists(coder_path):
             print(f"\n  SKIP {cc['label']}: not found", flush=True)
             continue

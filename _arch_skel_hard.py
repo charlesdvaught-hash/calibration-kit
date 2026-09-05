@@ -18,8 +18,21 @@ Hard tasks (from _hard_task_screening.py, genuinely sticky for 3-4B models):
 Reuses model loading + entropy capture from _solve_pipeline.
 """
 import sys, os, json, tempfile, time, gc, re
+try:
+    import _sandbox
+    _SANDBOX_AVAILABLE = True
+except ImportError:
+    _SANDBOX_AVAILABLE = False
 
-sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+for _stream in (sys.stdout, sys.stderr):
+    # Guarded: when a process is launched with no attached console (pythonw,
+    # some Windows background-launch styles), these are None and an
+    # unguarded .reconfigure() kills the run on line 1 with a bare
+    # AttributeError in a log the user may never look at.
+    try:
+        _stream.reconfigure(encoding='utf-8', errors='replace')
+    except (AttributeError, ValueError, OSError):
+        pass
 
 BENCH = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BENCH)
@@ -113,6 +126,8 @@ HARD_TASKS = [
 def test_function_code(code, task, tmpdir):
     """Write code to file, import, run eval tests. Returns (passed, total, failures)."""
     fp = os.path.join(tmpdir, task["filename"])
+    if _SANDBOX_AVAILABLE:
+        code = _sandbox.get_prelude(tmpdir) + code
     with open(fp, "w", encoding="utf-8") as f:
         f.write(code)
     mod = task["filename"].replace(".py", "")
@@ -122,7 +137,7 @@ def test_function_code(code, task, tmpdir):
     failures = []
     for expr, expected in task["tests"]:
         test_code = runner + f"\nresult = repr({expr})\nexpected = repr({expected})\nassert result == expected, f'got {{result}}, expected {{expected}}'\nprint('PASS')\n"
-        r = subprocess.run([sys.executable, "-c", test_code], capture_output=True, text=True, timeout=10)
+        r = subprocess.run([sys.executable, "-c", test_code], capture_output=True, text=True, timeout=10, cwd=tmpdir)
         if r.returncode == 0:
             passed += 1
         else:
@@ -312,7 +327,7 @@ def main():
     all_results = list(existing)
 
     # Load architect once
-    arch_path = os.path.join(r"C:\Users\charl\Downloads", sp.ARCHITECT["file"])
+    arch_path = os.path.join(os.environ.get("CALIBRATION_KIT_MODEL_DIR", os.getcwd()), sp.ARCHITECT["file"])
     print(f"\n  Loading architect: {sp.ARCHITECT['label']}...", flush=True)
     t0 = time.time()
     arch_llm = m.load_model(arch_path, sp.ARCHITECT["fmt"])
@@ -322,7 +337,7 @@ def main():
     sp.setup_model_entropy(arch_llm, sp.ARCHITECT["preset"], label=sp.ARCHITECT["label"])
 
     for coder_config in sp.CODERS:
-        coder_path = os.path.join(r"C:\Users\charl\Downloads", coder_config["file"])
+        coder_path = os.path.join(os.environ.get("CALIBRATION_KIT_MODEL_DIR", os.getcwd()), coder_config["file"])
         if not os.path.exists(coder_path):
             print(f"\n  SKIP {coder_config['label']}: not found", flush=True)
             continue

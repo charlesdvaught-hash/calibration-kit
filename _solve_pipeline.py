@@ -49,10 +49,18 @@ Usage:
 """
 import sys, os, json, tempfile, subprocess, ast, re, gc, time, math
 
-sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+for _stream in (sys.stdout, sys.stderr):
+    # Guarded: when a process is launched with no attached console (pythonw,
+    # some Windows background-launch styles), these are None and an
+    # unguarded .reconfigure() kills the run on line 1 with a bare
+    # AttributeError in a log the user may never look at.
+    try:
+        _stream.reconfigure(encoding='utf-8', errors='replace')
+    except (AttributeError, ValueError, OSError):
+        pass
 
 BENCH_DIR = os.path.dirname(os.path.abspath(__file__))
-DOWNLOADS = r"C:\Users\charl\Downloads"
+DOWNLOADS = os.environ.get("CALIBRATION_KIT_MODEL_DIR", os.getcwd())
 OUT = os.path.join(BENCH_DIR, "_solve_pipeline_results.jsonl")
 
 sys.path.insert(0, BENCH_DIR)
@@ -63,8 +71,13 @@ import _test_harness as th
 # Sources:
 #   Qwen3.5: HuggingFace model card recommended sampling params
 #   VibeThinker: HuggingFace model card
-#   Granite: IBM docs / fair_benchmark presets (temp=0 greedy is correct)
-#   Phi-4-mini: Microsoft docs / fair_benchmark presets
+#   Granite: IBM docs (temp=0 for most inferencing)
+#   Phi-4-mini: Microsoft docs (do_sample=False, greedy)
+#   Qwen3-4B-Instruct-2507: HF card (temp=0.7, top_p=0.8, top_k=20)
+# Empirical per-model findings (e.g. Dave's temp=0.02-0.04 range for qwen
+# coding) are NOT baked in here -- surface them via calibration sweep output
+# or one-off --temp/--top-p/--top-k CLI overrides, never as silent default
+# edits. See CORE_MODEL_CONFIGS.md for full source citations.
 
 CODERS = [
     {
@@ -84,10 +97,11 @@ CODERS = [
     {
         "file": "Qwen_Qwen3-4B-Instruct-2507-Q5_K_L.gguf", "label": "qwen3-4b-instruct",
         "fmt": "chatml",
-        # Qwen3 instruct: precise coding = temp=0.6, top_p=0.95, top_k=20
-        # But for initial gen, use greedy-ish for determinism
-        "preset": {"temp": 0.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0,
-                   "repeat_penalty": 1.0, "presence_penalty": 1.5},
+        # Card-verified (HF Qwen/Qwen3-4B-Instruct-2507): temp=0.7, top_p=0.8,
+        # top_k=20, presence_penalty=0 default (optional 0-2; card warns higher
+        # values may cause language mixing). Do NOT use Qwen3.5 configs.
+        "preset": {"temp": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0,
+                   "repeat_penalty": 1.0, "presence_penalty": 0.0},
         # No entropy v2 data for this model; use conservative default
         "spike_threshold": 1.5,
         "spike_signal": "max_entropy",
@@ -96,9 +110,10 @@ CODERS = [
     {
         "file": "microsoft_Phi-4-mini-instruct-Q5_K_L.gguf", "label": "phi-4-mini",
         "fmt": "chatml",
-        # Phi-4-mini: fair_benchmark used temp=0.7, top_p=0.1, top_k=40
-        # For initial gen use lower temp for determinism
-        "preset": {"temp": 0.0, "top_p": 0.1, "top_k": 40, "min_p": 0.0,
+        # Card-verified (HF microsoft/Phi-4-mini-instruct): do_sample=False,
+        # temp=0.0 (greedy). No top_p/top_k/presence_penalty specified by
+        # Microsoft -- left at neutral/inert values, not invented ones.
+        "preset": {"temp": 0.0, "top_p": 1.0, "top_k": 0, "min_p": 0.0,
                    "repeat_penalty": 1.0, "presence_penalty": 0.0},
         # No entropy v2 data; use conservative default
         "spike_threshold": 1.5,
@@ -110,9 +125,25 @@ CODERS = [
 ARCHITECT = {
     "file": "Qwen3.5-text-4B-Q5_K_M.gguf", "label": "qwen3.5-text-4b",
     "fmt": "chatml",
-    # Qwen3.5 instruct reasoning: temp=1.0, top_p=0.95, top_k=20, presence_penalty=1.5
-    "preset": {"temp": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0,
-               "repeat_penalty": 1.0, "presence_penalty": 1.5},
+    # Card-verified against Qwen/Qwen3.5-4B README "Best Practices" (2026-09-04).
+    # That card offers four sampling sets; this is **Thinking mode for precise
+    # coding tasks**, chosen because the architect's job here is writing
+    # skeletons, design traces and decompositions for a coder:
+    #   temperature=0.6, top_p=0.95, top_k=20, min_p=0.0,
+    #   presence_penalty=0.0, repetition_penalty=1.0
+    #
+    # Two corrections from what shipped before:
+    #  1. The old comment claimed "instruct reasoning" while the values were
+    #     actually the card's *thinking-mode general* set. The card's real
+    #     instruct-reasoning set is temp=1.0/top_p=1.0/top_k=40/pp=2.0 --
+    #     nothing shipped ever used it. The comment was wrong, not the values.
+    #  2. "thinking" was never declared, so it defaulted to False. Qwen3.5
+    #     thinks by default, and the preset in use was a thinking-mode preset,
+    #     so the pipeline was running a thinking model under non-thinking
+    #     handling. Now declared explicitly.
+    "preset": {"temp": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0.0,
+               "repeat_penalty": 1.0, "presence_penalty": 0.0},
+    "thinking": True,
 }
 
 MAX_RETRIES = 6  # total attempts per task (1 initial + 5 retries)

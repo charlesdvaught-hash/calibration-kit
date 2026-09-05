@@ -180,19 +180,168 @@ def render_header(profile: Dict[str, Any], fmt: str,
     lines.append("")
     lines.append(
         "> **Scope boundary.** The pipeline can sweep large candidate spaces "
-        "-- it may generate 200 candidates to find the one that fixes an "
+        "-- it may generate many candidates to find the one that fixes an "
         "obscure Python bug. What calibration changes is *how efficiently* "
-        "it searches that space. A calibrated entropy signal lets you test "
-        "the most-likely-wrong candidates first and bail early on hopeless "
-        "runs, cutting a 200-candidate sweep to ~60. Without a signal (or "
-        "if the signal doesn't work for this model), you test all 200. The "
-        "playbook does not give the model context it doesn't have -- if the "
-        "model can't see the bug, no amount of sweeping will produce the "
-        "right answer. But if the answer is in the candidate space, "
-        "calibration finds it with less wasted compute."
+        "it searches that space. Where a calibrated signal exists it lets "
+        "you order candidates and bail early; on every model calibrated so "
+        "far, no entropy signal has survived significance testing, so "
+        "assume the full sweep unless the entropy section below says "
+        "otherwise. What calibration reliably buys is the repair order and "
+        "the per-error-type routing: which strategy to reach for, and when "
+        "to stop. It does not give the model context it doesn't have -- if "
+        "the model can't see the bug, no amount of sweeping will produce "
+        "the right answer."
     )
     lines.append("")
     return "\n".join(lines)
+
+
+
+def _antirecommend(etype, table, ete):
+    """Name a strategy that is strong elsewhere and useless here.
+
+    The sharpest thing a per-model calibration can tell you is that the
+    strategy you would reach for by default is the wrong one for this
+    particular error type. That only shows up by comparing across types, so
+    compute it explicitly rather than leaving it for the reader to spot."""
+    best_elsewhere = None
+    for other, otable in (ete or {}).items():
+        if other == etype:
+            continue
+        for name, v in otable.items():
+            r = v.get("rate", 0)
+            if r >= 0.6 and (best_elsewhere is None or r > best_elsewhere[2]):
+                best_elsewhere = (name, other, r)
+    if not best_elsewhere:
+        return None
+    name, other, r_other = best_elsewhere
+    here = table.get(name)
+    if not here or here.get("rate", 1) > 0.1:
+        return None
+    return (name, other, r_other, here.get("recovered", 0),
+            here.get("attempted", 0))
+
+
+def render_the_rule(profile: Dict[str, Any], fmt: str = None) -> str:
+    """The implementable rule, first thing in the file.
+
+    An agent reading this as standing instructions should hit the decision
+    before it hits the evidence. Everything here is derived from what the run
+    measured; nothing is asserted that the run did not test."""
+    ed = profile.get("entropy_direction", {}) or {}
+    st = profile.get("spike_threshold_calibrated", {}) or {}
+    order = profile.get("recommended_intervention_order") or []
+    ete = profile.get("error_type_effectiveness") or {}
+    total = profile.get("total_failures", profile.get("n_failed", 0)) or 0
+    recoverable = profile.get("total_recoverable", 0)
+
+    scope = profile.get("scope_note")
+    L = ["## The rule", ""]
+    if scope:
+        L += [f"> **Scope: {profile.get('model_file', 'this file')}"
+              + (f" ({profile.get('quantization')})" if profile.get('quantization') else "")
+              + ".** " + scope.split(". ", 1)[-1], ""]
+    L += [
+         "Apply these directly. Every number comes from this model's own "
+         "calibration run; the sections below are the evidence behind them.",
+         ""]
+    n = 1
+    cov = profile.get("signal_coverage") or {}
+    combo = cov.get("final_combination") if cov.get("ran") else None
+    nt = (cov.get("null_test") or {}) if cov.get("ran") else {}
+    if combo and nt.get("usable"):
+        conds = " OR ".join(
+            "`%s %s %s`" % (c["signal"],
+                            ">" if c["flag_when"] == "above" else "<",
+                            c["threshold"]) for c in combo)
+        L.append(f"{n}. **Discard and regenerate if {conds}.** Catches "
+                 f"{cov['cv_recall'] * 100:.0f}% of failing generations, at the "
+                 f"cost of flagging {cov['cv_fp_rate'] * 100:.0f}% of correct "
+                 f"ones (balanced accuracy {cov['cv_balanced_accuracy']} vs "
+                 f"chance 0.50). The combination was rebuilt inside each of "
+                 f"{cov['folds']} cross-validation folds and scored on records "
+                 f"that fold never saw, then checked against "
+                 f"{nt['shuffles']} label-shuffled runs "
+                 f"(beats {nt['beats_n_shuffles']}, p={nt['empirical_p']}). "
+                 f"No single statistic for this model does as well.")
+    elif st.get("usable") and st.get("threshold") is not None:
+        sig = st.get("signal", "max_entropy")
+        cmp_ = ">" if st.get("direction") == "high=bad" else "<"
+        L.append(f"{n}. **Gate generation on `{sig}`.** If "
+                 f"`{sig} {cmp_} {st['threshold']:.4f}`, discard and "
+                 f"regenerate. Balanced accuracy {st.get('balanced_accuracy')} "
+                 f"against a chance of 0.50 (effect size d="
+                 f"{st.get('cohens_d', 0):+.2f}, adjusted p="
+                 f"{st.get('p_adjusted', 'n/a')}). Note this is **not** "
+                 f"max_entropy -- the overall entropy level does not separate "
+                 f"this model's correct from incorrect output; the *shape* of "
+                 f"the trajectory does.")
+    else:
+        L.append(f"{n}. **Do not gate generation on entropy.** No entropy "
+                 f"statistic separates this model's correct from incorrect "
+                 f"output well enough to act on. An entropy gate here spends "
+                 f"compute and buys nothing.")
+    n += 1
+
+    if profile.get("probe_only"):
+        L.append(f"{n}. **No repair guidance in this profile.** It was produced "
+                 f"with `--probe-only`, which answers the signal question and "
+                 f"skips the repair sweep. Run without that flag to get the "
+                 f"repair order and per-error-type routing.")
+        L.append("")
+        return "\n".join(L)
+
+    if order:
+        chain = " -> ".join(o["intervention"] for o in order)
+        L.append(f"{n}. **On failure, repair in this order:** `{chain}`. "
+                 f"Learned by greedy set cover over what actually recovered "
+                 f"failures in this run -- `{order[0]['intervention']}` alone "
+                 f"recovered {order[0]['new_coverage']} of {total}.")
+        n += 1
+
+    for etype, table in ete.items():
+        ranked = sorted(table.items(), key=lambda kv: -kv[1].get("rate", 0))
+        if not ranked:
+            continue
+        best, bv = ranked[0]
+        rate = bv.get("rate", 0)
+        art = "an" if str(etype)[:1].lower() in "aeiou" else "a"
+        if rate <= 0:
+            L.append(f"{n}. **On {art} {etype} error, stop.** Nothing recovered "
+                     f"it -- all {len(ranked)} strategies scored 0/"
+                     f"{bv.get('attempted', 0)}. Escalate or drop the task "
+                     f"rather than spending retries.")
+        elif rate < 0.25:
+            L.append(f"{n}. **On {art} {etype} error, expect little.** The best "
+                     f"strategy tested, `{best}`, recovered "
+                     f"{bv['recovered']}/{bv['attempted']} ({rate * 100:.0f}%). "
+                     f"Try it once, then escalate.")
+        else:
+            rest = ", ".join(f"`{k}` {v['rate'] * 100:.0f}%"
+                             for k, v in ranked[1:3])
+            anti = _antirecommend(etype, table, ete)
+            warn = ""
+            if anti:
+                nm, other, r_other, rec_here, att_here = anti
+                warn = (f" **Do not reach for `{nm}` here** -- it is the "
+                        f"strongest strategy on {other} errors "
+                        f"({r_other * 100:.0f}%) and recovered "
+                        f"{rec_here}/{att_here} of these.")
+            L.append(f"{n}. **On {art} {etype} error, route to `{best}` first** "
+                     f"({bv['recovered']}/{bv['attempted']}, "
+                     f"{rate * 100:.0f}%)"
+                     + (f", ahead of {rest}." if rest else ".")
+                     + warn)
+        n += 1
+
+    if total:
+        L.append(f"{n}. **Stop after the chain.** {recoverable} of {total} "
+                 f"failures were recoverable by any strategy tested; the other "
+                 f"{total - recoverable} were recovered by none of them. "
+                 f"Further retries on those are spend with no evidence behind "
+                 f"it.")
+    L.append("")
+    return "\n".join(L)
 
 
 def render_entropy_signal(profile: Dict[str, Any], fmt: str) -> str:
@@ -229,23 +378,23 @@ def render_entropy_signal(profile: Dict[str, Any], fmt: str) -> str:
         # We have a real signal
         lines.append(f"Best signal: **{best_signal}** (separation {separation:.2f} out of 1.0)")
         dir_text = {
-            "higher_means_bad": "higher = more likely wrong",
-            "higher_means_good": "higher = more likely correct",
-        }.get(direction, direction)
+            "high=bad": "higher = more likely wrong",
+            "high=good": "higher = more likely correct",
+        }.get(_norm_dir(direction), direction)
         lines.append(f"Direction: {dir_text}")
         if threshold is not None:
             lines.append(f"Threshold: {threshold:.4f}")
         lines.append("")
 
         # Actionable instruction
-        if direction == "higher_means_bad":
+        if _flags_high(direction):
             lines.append(
                 f"When the model generates code and you have multiple candidates "
                 f"to test: test the one with the **highest {best_signal}** first. "
                 f"It's most likely wrong -- confirming it early saves compute on "
                 f"the remaining candidates."
             )
-        elif direction == "higher_means_good":
+        elif _norm_dir(direction) == "high=good":
             lines.append(
                 f"When the model generates code and you have multiple candidates "
                 f"to test: test the one with the **lowest {best_signal}** first. "
@@ -267,8 +416,14 @@ def render_entropy_signal(profile: Dict[str, Any], fmt: str) -> str:
             )
         lines.append("")
 
-        # Compute savings estimate
-        savings = compute_savings_estimate(profile, fmt, best_signal, direction, threshold)
+        # Compute savings. Uses the pipeline's token economics when present --
+        # measured from this run's own generation lengths rather than a
+        # hardcoded fraction.
+        # Single implementation. The former compute_savings_estimate() compared
+        # against a direction spelling the pipeline never emits, so it reported
+        # zero for every model, and its model was a hardcoded 0.4 fraction of
+        # intervention calls rather than a measurement. Retired.
+        savings = render_compute_savings(profile)
         if savings:
             lines.append(savings)
             lines.append("")
@@ -289,28 +444,161 @@ def render_entropy_signal(profile: Dict[str, Any], fmt: str) -> str:
 
         if direction in ("none", "unknown"):
             lines.append(
-                f"Entropy direction: {direction} (separation {sep:.2f}). "
-                "Entropy is not a useful wrongness predictor for this model."
+                f"**Entropy direction: {direction}** (separation {sep:.2f}, "
+                f"permutation p={ed.get('permutation_p', 'n/a')}). Entropy is "
+                "not a usable wrongness predictor for this model, so this "
+                "playbook does not gate generation on it."
             )
+            if ed.get("power_note"):
+                lines.append("")
+                lines.append(f"> {ed['power_note']}")
+            if ed.get("raw_direction_before_gating") not in (None, "none", "unknown"):
+                lines.append("")
+                lines.append(
+                    f"> Before significance testing the difference pointed "
+                    f"`{ed['raw_direction_before_gating']}`. It did not survive "
+                    f"a permutation test and is recorded for transparency only "
+                    f"-- do not act on it."
+                )
         else:
             lines.append(f"Signal: max_entropy (separation {sep:.2f})")
             lines.append(f"Direction: {direction}")
-            lines.append(f"Threshold: {thresh:.4f} (accuracy {accuracy:.2f})")
+            lines.append(f"Threshold: {thresh:.4f} "
+                         f"(balanced accuracy {accuracy:.2f}, chance 0.50)")
+            lines.append(f"Permutation p: {ed.get('permutation_p', 'n/a')}, "
+                         f"effect size d={ed.get('observed_effect_cohens_d', 0):+.2f}")
             lines.append(f"OK mean: {ok_mean:.4f}, Fail mean: {fail_mean:.4f}")
             lines.append(f"Samples: {n_ok} correct, {n_fail} incorrect")
         lines.append("")
 
+        # Multi-signal scan, corrected for how many were tested.
+        scan = profile.get("signal_scan") or {}
+        if scan.get("n_signals_tested"):
+            lines.append(f"### Candidate signals tested ({scan['n_signals_tested']}, "
+                         f"{scan.get('correction', 'corrected')})")
+            lines.append("")
+            lines.append("| signal | direction | d | p | p adjusted | usable |")
+            lines.append("|---|---|---|---|---|---|")
+            for r in scan.get("signals", []):
+                lines.append(
+                    f"| `{r['signal']}` | {r['direction']} | {r['cohens_d']:+.3f} | "
+                    f"{r['p_raw']:.4f} | {r['p_adjusted']:.4f} | "
+                    f"{'**yes**' if r['survives_correction'] else 'no'} |")
+            lines.append("")
+            best = scan.get("best_surviving_signal")
+            if best:
+                lines.append(
+                    f"Usable signal for this model: `{best['signal']}` "
+                    f"({best['direction']}, d={best['cohens_d']:+.3f}, "
+                    f"adjusted p={best['p_adjusted']}).")
+            else:
+                lines.append(
+                    "No candidate survives correction for the number of "
+                    "signals tested. Testing many signals and keeping "
+                    "whichever clears p<0.05 finds a 'signal' in pure noise "
+                    "roughly as often as signals tested x 5%, which is why "
+                    "the correction is applied and why the honest answer here "
+                    "is none.")
+                nominal = scan.get("nominally_significant_but_not_surviving") or []
+                if nominal:
+                    lines.append("")
+                    lines.append(
+                        "Cleared p<0.05 alone but not after correction: "
+                        + ", ".join(f"`{x}`" for x in nominal)
+                        + ". These are candidates for a pre-registered test on "
+                          "a fresh run -- not findings, and not something to "
+                          "act on.")
+            lines.append("")
+
     # Sample size caveat
     n_fail = profile.get("n_failed", profile.get("n_failures", 0))
-    if n_fail and n_fail < 10:
-        lines.append(
-            f"> **Caveat:** Calibrated on {n_fail} failure(s) -- findings are "
-            f"directional, not statistically confirmed. Re-run with more repeats "
-            f"(--repeats 5) for higher confidence."
-        )
+    ed_block = profile.get("entropy_direction", {}) or {}
+    needed = ed_block.get("repeats_for_80pct_power")
+    used = ed_block.get("repeats_used")
+    if n_fail and n_fail < 30:
+        msg = (f"> **Sample size caveat:** this playbook rests on {n_fail} "
+               f"failure(s). Recovery rates below are direct measurements and "
+               f"stand on their own, but with this few failures they carry "
+               f"wide error bars -- treat the ordering as provisional.")
+        if needed and used and needed > used and needed <= 40:
+            msg += (f" For the entropy question specifically, `--repeats "
+                    f"{needed}` (this run used {used}) would give ~80% power.")
+        lines.append(msg)
         lines.append("")
 
     return "\n".join(lines)
+
+
+try:
+    from _calibrate_pipeline import (normalize_direction as _norm_dir,
+                                     flags_high as _flags_high)
+except Exception:                                   # pragma: no cover
+    def _norm_dir(d):
+        d = (d or "").replace("higher_means_", "high=")
+        return d if d in ("high=bad", "high=good") else "unknown"
+
+    def _flags_high(d):
+        return _norm_dir(d) == "high=bad"
+
+
+def render_compute_savings(profile: Dict[str, Any]) -> str:
+    """Savings in tokens, from the run's own measurements.
+
+    The number that matters is not how accurate the signal is but how much
+    compute acting on it saves. That depends on WHEN the signal is readable: a
+    rule on a first-ten-token statistic aborts a doomed generation before most
+    of its tokens are spent, while a rule on a whole-trajectory statistic can
+    only tell you not to bother testing something already generated in full."""
+    rr = profile.get("rule_recommendation") or {}
+    if not rr.get("ran"):
+        return ""
+    blocks = []
+    for kind, title in (("two_sided", "two-sided rule"), ("bail", "bail rule")):
+        blk = rr.get(kind) or {}
+        econ = (blk.get("economics") or {}) if blk.get("available") else {}
+        b = econ.get("bail")
+        if not b:
+            continue
+        avail = econ.get("signal_available")
+        sig = blk["rule"]["signal"]
+        L = ["### Compute savings — %s (`%s`)" % (title, sig), ""]
+        L.append(f"Measured on this run: average generation "
+                 f"{econ['avg_generation_tokens']:.0f} tokens, failure rate "
+                 f"{econ['failure_rate'] * 100:.0f}%.")
+        L.append("")
+        if avail == "early":
+            L.append(f"`{sig}` is readable after {EARLY_WINDOW_DOC} tokens, so a "
+                     f"flagged generation is aborted having spent "
+                     f"{econ['tokens_if_aborted']} tokens instead of "
+                     f"{econ['avg_generation_tokens']:.0f}.")
+        else:
+            L.append(f"`{sig}` needs the finished trajectory, so a flagged "
+                     f"generation has already been paid for in full. This rule "
+                     f"saves test execution, not generation tokens. A rule on "
+                     f"an early-window statistic would save far more, even at "
+                     f"a weaker effect size.")
+        L.append("")
+        L.append("| per 1000 generations | |")
+        L.append("|---|---|")
+        L.append(f"| failures aborted | {b['failures_aborted_per_1000']:.0f} |")
+        L.append(f"| correct work wrongly aborted | "
+                 f"{b['correct_wrongly_aborted_per_1000']:.0f} |")
+        L.append(f"| tokens saved | {b['tokens_saved']:,} |")
+        L.append(f"| tokens wasted on false flags | {b['tokens_wasted']:,} |")
+        L.append(f"| **net** | **{b['net_tokens_per_1000']:,} "
+                 f"({b['net_pct_of_baseline']:+.1f}% of baseline)** |")
+        L.append("")
+        t = econ.get("trust")
+        if t:
+            L.append(f"Trust side: {t['shipped_untested_per_1000']:.0f} of every "
+                     f"1000 generations ship without running tests, carrying "
+                     f"{t['defects_shipped_per_1000']:.1f} defects. {t['note']}")
+            L.append("")
+        blocks.append("\n".join(L))
+    return "\n".join(blocks)
+
+
+EARLY_WINDOW_DOC = 10
 
 
 def compute_savings_estimate(profile: Dict[str, Any], fmt: str,
@@ -370,9 +658,9 @@ def _savings_from_raw(raw_path: str, signal: str, direction: str,
         sig_val = ent.get(signal, 0)
         is_wrong = not r.get("ok", False)
 
-        if direction == "higher_means_bad":
+        if _flags_high(direction):
             flagged = sig_val > threshold
-        elif direction == "higher_means_good":
+        elif _norm_dir(direction) == "high=good":
             flagged = sig_val < threshold
         else:
             flagged = False
@@ -474,6 +762,30 @@ def _savings_from_stage_stats(profile: Dict[str, Any], fmt: str,
         "savings, re-run calibration (the raw JSONL enables exact computation)."
     )
     return "\n".join(lines)
+
+
+def _flag_recovery_outliers(rates: Dict[str, float], min_gap: float = 0.25) -> set:
+    """Flag interventions whose recovery rate stands out sharply above the
+    rest -- a signal to hand-inspect recovered samples rather than trust the
+    number outright.
+
+    An unusually high recovery rate is not automatically "this intervention
+    works great" -- it can also mean the intervention is leaking the shape of
+    the answer (e.g. skeleton_fill revealing code structure) rather than
+    genuinely repairing the model's reasoning. See CHANGELOG 2026.09.03 for
+    the case that motivated this: don't flatly trust or distrust an outlier,
+    inspect it.
+    """
+    if len(rates) < 2:
+        return set()
+    flagged = set()
+    for name, rate in rates.items():
+        rest = [v for n, v in rates.items() if n != name]
+        if not rest:
+            continue
+        if rate - max(rest) >= min_gap and rate >= 0.5:
+            flagged.add(name)
+    return flagged
 
 
 def render_negative_results(profile: Dict[str, Any], fmt: str) -> str:
@@ -596,14 +908,42 @@ def render_intervention_order(profile: Dict[str, Any], fmt: str) -> str:
         # Pipeline format
         order = profile.get("recommended_intervention_order", [])
         coverage = profile.get("coverage_matrix", {})
+
+        # Aggregate attempted counts per intervention from the per-error-type
+        # table so we can compute an overall recovery rate for outlier
+        # detection (coverage_matrix itself has no "attempted" field).
+        error_eff = profile.get("error_type_effectiveness", {})
+        attempted_by_interv: Dict[str, int] = {}
+        for etype_stats in error_eff.values():
+            for interv, stats in etype_stats.items():
+                attempted_by_interv[interv] = attempted_by_interv.get(interv, 0) + stats.get("attempted", 0)
+
+        rates = {}
+        for interv in coverage:
+            attempted = attempted_by_interv.get(interv, 0)
+            if attempted > 0:
+                rates[interv] = coverage.get(interv, {}).get("recovered", 0) / attempted
+        outliers = _flag_recovery_outliers(rates)
+
         lines.append("| # | Intervention | New recoveries | Total recovered |")
         lines.append("|---|---|---|---|")
         for i, rec in enumerate(order, 1):
             interv = rec.get("intervention", "?")
             new_cov = rec.get("new_coverage", 0)
             total_cov = coverage.get(interv, {}).get("recovered", 0)
-            lines.append(f"| {i} | {interv} | +{new_cov} | {total_cov} |")
+            flag = " ⚠️ outlier" if interv in outliers else ""
+            lines.append(f"| {i} | {interv} | +{new_cov} | {total_cov}{flag} |")
         lines.append("")
+        if outliers:
+            lines.append(
+                f"> ⚠️ **{', '.join(sorted(outliers))}** recovers far more than the "
+                "other interventions. A high recovery rate can mean genuine repair, "
+                "or it can mean the intervention leaks the shape of the answer "
+                "(e.g. skeleton fill revealing code structure) rather than fixing "
+                "the model's reasoning. Inspect a few recovered samples by hand "
+                "before trusting this number -- don't flatly trust or distrust it."
+            )
+            lines.append("")
 
     lines.append(f"Stop after {MAX_RECOVERY_STAGES} recovery stages. If a task isn't solved by then, it won't be solved -- bail and escalate.")
     lines.append("")
@@ -634,20 +974,36 @@ def render_error_routing(profile: Dict[str, Any], fmt: str) -> str:
     if error_eff:
         lines.append("| Error type | Best intervention | Recovery rate |")
         lines.append("|---|---|---|")
+        any_outlier = False
         for etype, interventions in sorted(error_eff.items()):
+            rates = {}
             best = None
             best_rate = 0
             for interv, stats in interventions.items():
                 if stats.get("attempted", 0) > 0:
                     rate = stats["recovered"] / stats["attempted"]
+                    rates[interv] = rate
                     if rate > best_rate:
                         best_rate = rate
                         best = interv
             if best:
-                lines.append(f"| {etype} | {best} | {best_rate:.0%} |")
+                outliers = _flag_recovery_outliers(rates)
+                flag = " ⚠️" if best in outliers else ""
+                if flag:
+                    any_outlier = True
+                lines.append(f"| {etype} | {best} | {best_rate:.0%}{flag} |")
             else:
                 lines.append(f"| {etype} | (no recovery in calibration) | 0% |")
         lines.append("")
+        if any_outlier:
+            lines.append(
+                "> ⚠️ marks a recovery rate that far outpaces the other "
+                "interventions tested for that error type. Inspect a few "
+                "recovered samples by hand before trusting it -- it may be "
+                "genuine repair, or the intervention may just be leaking the "
+                "answer's shape."
+            )
+            lines.append("")
     else:
         lines.append("| Error type | Strategy | Source |")
         lines.append("|---|---|---|")
@@ -794,9 +1150,9 @@ def render_planner_coder_channel(profile: Dict[str, Any], fmt: str,
                 lines.append("")
                 lines.append(f"- Best signal: **{arch_best}** (separation {arch_sep:.2f})")
                 dir_text = {
-                    "higher_means_bad": "higher = architect output more likely low-quality",
-                    "higher_means_good": "higher = architect output more likely useful",
-                }.get(arch_direction, arch_direction)
+                    "high=bad": "higher = architect output more likely low-quality",
+                    "high=good": "higher = architect output more likely useful",
+                }.get(_norm_dir(arch_direction), arch_direction)
                 lines.append(f"- Direction: {dir_text}")
                 if arch_threshold is not None:
                     lines.append(f"- Threshold: {arch_threshold:.4f}")
@@ -947,6 +1303,7 @@ def render_playbook(profile: Dict[str, Any],
 
     sections = [
         render_header(profile, fmt, arch_profile, arch_fmt),
+        render_the_rule(profile, fmt),
         render_entropy_signal(profile, fmt),
         render_negative_results(profile, fmt),
         render_intervention_order(profile, fmt),
@@ -977,8 +1334,11 @@ def main():
                         help="Path to the architect calibration profile JSON (optional)")
     parser.add_argument("--output", default="AgentAnalysis.md",
                         help="Output file path (default: AgentAnalysis.md)")
-    parser.add_argument("--data", default=None,
-                        help="Also write a machine-readable JSON companion to this path")
+    parser.add_argument("--companion", "--data", dest="data", default=None,
+                        help="ALSO WRITE a machine-readable JSON companion to this "
+                             "path. This is an OUTPUT, not an input -- do not point "
+                             "it at a run's _raw.jsonl. (--data is the old name and "
+                             "still works.)")
     args = parser.parse_args()
 
     # Load profiles
@@ -1002,9 +1362,28 @@ def main():
             "coder_profile": profile,
             "architect_profile": arch_profile,
         }
-        with open(args.data, "w", encoding="utf-8") as f:
+        # --data is an OUTPUT path. Pointed at a run's raw records by mistake it
+        # would destroy them, and the raw records are the one artifact a run
+        # cannot be recovered from. Refuse rather than overwrite.
+        _target = args.data
+        if os.path.exists(_target):
+            _looks_raw = _target.endswith(".jsonl")
+            if not _looks_raw:
+                try:
+                    with open(_target, encoding="utf-8") as _f:
+                        _first = _f.readline().strip()
+                    _looks_raw = _first.startswith('{"phase"')
+                except OSError:
+                    _looks_raw = False
+            if _looks_raw:
+                print(f"REFUSING to write the companion to {_target}: that path "
+                      f"holds a run's raw records, and --companion/--data is an "
+                      f"OUTPUT path. Nothing was overwritten. Choose a different "
+                      f"path, or omit the flag.")
+                return 1
+        with open(_target, "w", encoding="utf-8") as f:
             json.dump(companion, f, indent=2, default=str)
-        print(f"Data companion written: {args.data}")
+        print(f"Data companion written: {_target}")
 
 
 if __name__ == "__main__":

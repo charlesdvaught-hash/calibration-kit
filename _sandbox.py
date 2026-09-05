@@ -124,6 +124,19 @@ def install_restrictions(allowed_dir):
 
     builtins.__import__ = _restricted_import
 
+    # importlib.import_module does NOT route through builtins.__import__,
+    # so blocking __import__ alone leaves a trivial bypass. Patch it too.
+    import importlib
+    _orig_import_module = importlib.import_module
+
+    def _restricted_import_module(name, package=None):
+        root = name.lstrip(".").split(".")[0]
+        if root in _BLOCKED_MODULES:
+            raise ImportError("sandbox: import blocked: " + name)
+        return _orig_import_module(name, package)
+
+    importlib.import_module = _restricted_import_module
+
 
 def _make_restricted(orig_func, allowed_dir, name):
     """Wrap an os function so it only operates within allowed_dir."""
@@ -195,6 +208,13 @@ def _sb_ri(n, *a, **k):
         raise ImportError("sandbox: import blocked: " + n)
     return _sb_oi(n, *a, **k)
 _sb_b.__import__ = _sb_ri
+import importlib as _sb_il
+_sb_oim = _sb_il.import_module
+def _sb_rim(n, package=None):
+    if n.lstrip('.').split('.')[0] in ('ctypes','multiprocessing','signal','pickle','marshal'):
+        raise ImportError("sandbox: import blocked: " + n)
+    return _sb_oim(n, package)
+_sb_il.import_module = _sb_rim
 # NOTE: do NOT del _sb_os, _sb_oi, _sb_b, _sb_open - closures reference them.
 # Deleting them breaks the restricted functions at call time.
 # --- END SANDBOX ---

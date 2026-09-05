@@ -21,12 +21,25 @@ Usage:
     python _multifile_assembly.py
 """
 import sys, os, json, tempfile, subprocess, ast, re, gc, time
+try:
+    import _sandbox
+    _SANDBOX_AVAILABLE = True
+except ImportError:
+    _SANDBOX_AVAILABLE = False
 
-sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+for _stream in (sys.stdout, sys.stderr):
+    # Guarded: when a process is launched with no attached console (pythonw,
+    # some Windows background-launch styles), these are None and an
+    # unguarded .reconfigure() kills the run on line 1 with a bare
+    # AttributeError in a log the user may never look at.
+    try:
+        _stream.reconfigure(encoding='utf-8', errors='replace')
+    except (AttributeError, ValueError, OSError):
+        pass
 
 BENCH_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(BENCH_DIR)
-DOWNLOADS = r"C:\Users\charl\Downloads"
+DOWNLOADS = os.environ.get("CALIBRATION_KIT_MODEL_DIR", os.getcwd())
 OUT = os.path.join(BENCH_DIR, "_multifile_assembly_results.jsonl")
 
 N_REPEATS = 3
@@ -370,6 +383,8 @@ print('PASS')
             {
                 "filename": "schema.py",
                 "source": (
+                    "_TYPE_MAP = {'str': str, 'int': int, 'float': (int, float), "
+                    "'bool': bool, 'list': list, 'dict': dict}\n\n"
                     "def validate(data, schema):\n"
                     "    errors = get_errors(data, schema)\n"
                     "    return len(errors) == 0\n\n"
@@ -378,7 +393,7 @@ print('PASS')
                     "    for field, field_type in schema.items():\n"
                     "        if field not in data:\n"
                     "            errors.append(f'Missing required field: {field}')\n"
-                    "        elif not isinstance(data[field], eval(field_type)):\n"
+                    "        elif not isinstance(data[field], _TYPE_MAP.get(field_type, object)):\n"
                     "            errors.append(f'Field {field} has wrong type: expected {field_type}')\n"
                     "    return errors\n"
                 ),
@@ -1389,10 +1404,19 @@ FEWSHOT_EXAMPLE = (
 
 # ─── Model loading & generation ──────────────────────────────────────────────
 
-def load_model(path, fmt):
+# Default sampling seed. A fixed seed makes a run reproducible, which is what
+# you want for a shipped result -- but it also means re-running the same
+# command replays the *same generations*, byte for byte. That is a trap: it
+# looks like an independent second sample and is not. Change the seed to draw
+# genuinely new samples from the same model and settings.
+DEFAULT_SEED = 20260904
+
+
+def load_model(path, fmt, seed=None):
     from llama_cpp import Llama
     kwargs = dict(model_path=path, n_ctx=4096, n_gpu_layers=-1, verbose=False,
-                  n_threads=8, logits_all=False, flash_attn=True, type_k=8, type_v=8)
+                  n_threads=8, logits_all=False, flash_attn=True, type_k=8,
+                  type_v=8, seed=DEFAULT_SEED if seed is None else int(seed))
     if fmt:
         kwargs["chat_format"] = fmt
     return Llama(**kwargs)
@@ -1575,10 +1599,37 @@ def extract_code(text):
                    for line in text.splitlines()):
             return ""
 
-    # Try markdown code block first (most common)
-    m = re.search(r"```(?:python)?\s*\n(.*?)```", text, re.DOTALL)
+    # Try markdown code block first (most common). Accept any language tag
+    # (or none) after the fence -- models sometimes wrap Python in a
+    # ```bash / ```sh block instead of ```python, and the old regex
+    # (which only matched an optional literal "python") silently failed
+    # to match those, falling through to the raw-text path and getting
+    # compiled as-is -- an instant SyntaxError misclassified as a genuine
+    # model coding mistake.
+    m = re.search(r"```(?:\w+)?\s*\n(.*?)```", text, re.DOTALL)
     if m:
-        return m.group(1).strip()
+        code = m.group(1).strip()
+        # Some models wrap the actual code in a shell heredoc inside that
+        # fence instead of emitting plain Python, e.g.:
+        #   ```bash
+        #   cat > run_filter.py << 'EOF'
+        #   #!/usr/bin/env python3
+        #   ...
+        #   EOF
+        #   ```
+        # Detect that and pull out the heredoc body instead of returning
+        # the shell wrapper (which is not valid Python and would fail
+        # with a misleading SyntaxError).
+        heredoc = re.search(
+            r"<<[-~]?\s*['\"]?(\w+)['\"]?\s*\n(.*?)\n\1\b",
+            code, re.DOTALL,
+        )
+        if heredoc and any(
+            line.strip().startswith(("def ", "class ", "import ", "from ", "#!"))
+            for line in heredoc.group(2).splitlines()
+        ):
+            code = heredoc.group(2)
+        return code.strip()
 
     # Try SEARCH/REPLACE block (Aider-style)
     # Aider format: <<<<<<< SEARCH\nold\n=======\nnew\n>>>>>>> REPLACE
@@ -1769,10 +1820,13 @@ def test_wiring_file(code, task, tmpdir):
         sib_path = os.path.join(tmpdir, sib["filename"])
         with open(sib_path, "w", encoding="utf-8") as f:
             f.write(sib["source"])
-    # Write generated wiring file
+    # Write generated wiring file (sandbox prelude prepended)
     wiring_path = os.path.join(tmpdir, task["wiring_file"])
+    _emit = code
+    if _SANDBOX_AVAILABLE:
+        _emit = _sandbox.get_prelude(tmpdir) + code
     with open(wiring_path, "w", encoding="utf-8") as f:
-        f.write(code)
+        f.write(_emit)
     # Syntax check gate — prevent fake passes from exit-code coincidence
     try:
         compile(code, wiring_path, 'exec')
