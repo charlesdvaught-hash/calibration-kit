@@ -27,6 +27,11 @@ GGUF). It runs calibration tasks, captures entropy trajectories during
 generation, sweeps recovery interventions, and exports the findings as an
 `AgentAnalysis.md` file your coding agent reads automatically.
 
+**Scope:** this calibrates against benchmark-verifiable pass/fail tasks —
+code with automated tests. Every signal and rank it produces comes from
+"did the generated code pass its tests." It is not tested on open-ended or
+subjective output, and the entropy signal is not assumed to transfer there.
+
 ## Why buy this instead of building it?
 
 You could build this. The methodology is published. The signals are known. The
@@ -58,8 +63,14 @@ do it.
 After one calibration run (time depends on your hardware — minutes on a recent
 GPU, longer on CPU):
 
-- **An entropy signal** (or explicit proof none works) for your specific model,
-  with direction, threshold, and separation score
+- **A tested verdict on whether entropy predicts correctness for your model.**
+  On every model calibrated so far the answer has been no — see "The core
+  claim" below. The kit reports a direction and threshold only when the
+  difference survives a permutation test and a multiple-comparison
+  correction; otherwise it reports `none` and ships no threshold.
+- **The statistical power behind that verdict**, so `none` is interpretable:
+  observed effect size, the smallest effect the run could have detected, and
+  the `--repeats` setting that would settle it
 - **An intervention order** — which repair strategies work, ranked by coverage,
   with per-error-type routing
 - **A cost ceiling** — max recovery stages, bail conditions, when to stop trying
@@ -79,16 +90,64 @@ If you provide an architect/planner model, you also get:
 
 ## The core claim
 
-The same calibration pipeline produces **opposite** conclusions for different
-models. Granite 4.1 3B gets `head_entropy` with separation 0.91 (entropy
-predicts wrongness). Qwen3-4B-Instruct gets separation 0.00 (entropy is useless
-for that model). The kit doesn't ship a universal config — it discovers what
-works for YOUR model.
+**Usable uncertainty signals exist in small local models. They are per-model,
+and they are not the statistics the field reports.** That is the whole
+product, and it is now demonstrated rather than asserted.
 
-Some models are **confidently wrong** (e.g. Phi-4-mini): low entropy does NOT
-mean correct. The calibration learns direction from data — if your model is
-confidently wrong, the playbook says `higher_means_good` and the instructions
-adapt automatically.
+### Demonstrated
+
+For `Qwen_Qwen3-4B-Instruct-2507-Q5_K_L.gguf`, the **first ten tokens** of a
+generation predict whether the finished code passes its tests. Confirmed on
+three independent samples, pre-registered before the confirming data existed:
+
+| signal | direction | run 2 | run 3 | p |
+|---|---|---|---|---|
+| `first10_max` | high=good | +0.784 | **+0.765** | <0.0001 |
+| `first10_std` | high=good | +0.707 | **+0.670** | 0.0005 |
+| `phi_first10_mean` | high=bad | −0.594 | **−0.624** | 0.0014 |
+| `q_argmax` | high=good | +0.634 | **+0.821** | 0.00005 |
+| `q1_over_mean` | high=bad | −0.665 | **−0.630** | 0.0010 |
+
+A correct generation opens with a brief sharp burst of genuine uncertainty and
+then settles; an incorrect one opens flat and uniformly committed. **Early
+confidence predicts wrongness.**
+
+On the same data, the reported statistics find nothing: `max_entropy` d=+0.17
+(p=0.39), `mean_entropy` d=+0.15 (p=0.46). A short opening spike plus a long
+calm tail averages to the same number as a flat middling trajectory. Averaging
+across a generation destroys the signal; pooling across models cancels what
+survives. One prominent measure advertises being "comparable across models and
+tasks without threshold recalibration" — that is the assumption this result
+contradicts.
+
+### Honest hit rate
+
+One of three models calibrated has a usable signal. Granite and mini-coder
+come back `none`, and that is a real answer — it tells you not to spend
+compute on a gate that buys nothing. **You cannot know which case you are in
+without measuring your own model**, which is the reason this runs on your
+machine against your file.
+
+### Scope
+
+Every result is scoped to one model, one size, **one quantization**. Entropy
+is a property of the logit distribution and quantization changes it, so a Q4
+of the same weights is a different subject. Profiles record the filename, the
+quantization tag and a file fingerprint.
+
+### What keeps per-model claims falsifiable
+
+Permutation test; Benjamini-Hochberg correction across all ~43 candidates;
+held-out split (signal chosen and fitted on train, scored on unseen records —
+qwen: 0.631 → 0.707); and `--seed`, because re-running with the same seed
+replays identical generations and a real second sample needs a different one.
+Anything surviving all four still got pre-registered and re-tested on fresh
+data. The full chain — including a withdrawn claim and a confirmation test
+that was designed wrong — is in `research/`.
+
+Every entropy claim published before 2026-09-04 has been withdrawn: those
+directions were read off the sign of a mean difference with no test. See
+CHANGELOG.md.
 
 ## Built to keep improving
 
@@ -178,8 +237,8 @@ hardware setup. Use that knowledge. This step has two parts:
 **Part A: Check the user's local configs (you already have access)**
 
 - Look for existing config files the user has for this model (e.g. their
-  SwarmChat config, their llama-cpp-python settings, their Ollama modelfile,
-  their LM Studio config, etc.)
+  llama-cpp-python settings, their Ollama Modelfile, their LM Studio config,
+  a `sampling_params` block in their own harness, etc.)
 - Check what sampling parameters they already use — these are a starting
   point, not a constraint. The calibration will sweep around them.
 - Note their hardware: available VRAM, system RAM, GPU type. The kit
@@ -409,29 +468,36 @@ See `LICENSE.md` for the legal terms (grant-back clause, Track A/B).
 | `export_playbook.py` | Profile JSON -> AgentAnalysis.md exporter (the renderer). |
 | `core_sweep.py` | Reflective prompt injection — asks you to analyze trends and propose experiments. |
 | `federation.py` | Local verification gate — benchmarks, sanitizes, human y/n, Track A/B submission. Submits to a webhook the developer operates separately. |
-| `examples/granite_profile.json` | Example profile: Granite 4.1 3B (entropy works, separation 0.91). |
+| `examples/granite_profile.json` | Example profile: Granite 4.1 3B (entropy: none; interventions usable). |
 | `examples/granite_agents.md` | Example analysis generated from the Granite profile. |
-| `examples/qwen_profile.json` | Example profile: Qwen3-4B-Instruct (entropy doesn't work, separation 0.00). |
+| `examples/qwen_profile.json` | Example profile: Qwen3-4B-Instruct, run at --repeats 10 (entropy: none, adequately powered). |
 | `examples/qwen_agents.md` | Example analysis generated from the Qwen profile. |
 | `examples/CORE_MODEL_CONFIGS.md` | Copy of the model config reference. |
 
 ## Example outputs
 
-**Granite 4.1 3B** (entropy works):
-- Best signal: `head_entropy`, separation 0.91, direction `higher_means_bad`
-- Threshold: 0.0595 — if head entropy exceeds this, the output is likely wrong
-- Recovery: `errors_nudge` (33%) + `bounce` (25%) are the top interventions
-- Converged: yes (2 solves, 2 failures — enough signal)
+**Granite 4.1 3B** (36 probes, 9 failures):
+- Entropy: **none.** max_entropy d=+0.16, permutation p=0.69. Ten candidate
+  statistics tested; three cleared p<0.05 individually and none survived
+  correction for having tested ten. Those three are reported as candidates
+  for a pre-registered check, not as findings.
+- Run was underpowered (could only detect d>=1.08) and the report says so,
+  and says the effect is too small for any practical run to settle.
+- Recovery: 5 of 9 failures recoverable. `skeleton_fill` recovers all 5;
+  `arch_trace_long` recovers 4. By error type, `skeleton_fill` is 3/3 on
+  assertion errors versus 2/6 on logic. **This is the actionable output.**
 
-**Qwen3-4B-Instruct** (entropy doesn't work):
-- Best signal: none, separation 0.00
-- Direction: none — entropy cannot predict wrongness for this model
-- Recovery: 0% recovery rate across all interventions
-- Converged: no (only 1 failure — not enough signal)
-- The playbook explicitly says: do NOT use entropy for early-stopping
+**Qwen3-4B-Instruct** (180 probes at `--repeats 10`, 33 failures):
+- Entropy: **none**, and this time adequately powered — the run could detect
+  d>=0.54 and measured d=+0.17, p=0.39.
+- This run exists to answer one question honestly: the earlier 36-probe run
+  showed d=+0.61 off five failures and looked like a signal. Six times the
+  sample collapsed it to +0.17. That is what small-sample effect inflation
+  looks like, and it is why the default `--repeats 2` is not enough to
+  publish an entropy claim from.
 
-Same pipeline, same tasks, opposite results. This is why per-model calibration
-matters.
+Same pipeline, same tasks. The interventions differ by model; entropy has so
+far come back none on all of them. Both halves of that are results.
 
 ## Security and privacy
 

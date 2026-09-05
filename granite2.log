@@ -1,0 +1,548 @@
+
+======================================================================
+CALIBRATING: granite
+File: granite-4.1-3b-Q5_K_M.gguf
+  Sampling settings actually in use this run:
+    min_p            = 0.0      [registry (card-verified)]
+    presence_penalty = 0.0      [registry (card-verified)]
+    repeat_penalty   = 1.0      [registry (card-verified)]
+    temp             = 0.0      [registry (card-verified)]
+    top_k            = 0        [registry (card-verified)]
+    top_p            = 1.0      [registry (card-verified)]
+    thinking         = False    [registry (card-verified)]
+======================================================================
+
+  Loading model...
+  Loaded in 1.8s
+  [granite] Blacklist: 3293 structural tokens (3.3% of vocab) in 0.2s
+  [granite] Struggle base: 0.8954  Spike threshold: 1.3805  Plateau threshold: 0.1  Entropy direction: none (calibrated in 1.5s)
+    trivial max_ent=0.0000 correct=True func=add: Write a Python function called `add(a, b)` that re
+    trivial max_ent=0.0000 correct=True func=is_even: Write a Python function called `is_even(n)` that r
+    trivial max_ent=0.0000 correct=True func=square: Write a Python function called `square(x)` that re
+    medium  max_ent=0.8366 correct=True func=count_by_key: Write a Python function called `count_by_key(items
+    medium  max_ent=0.9204 correct=True func=merge_sorted: Write a Python function called `merge_sorted(a, b)
+
+  Loading architect: qwen3.5-text-4b...
+  Loaded in 2.8s
+  [qwen3.5-text-4b] Blacklist: 3387 structural tokens (1.4% of vocab) in 0.5s
+  [qwen3.5-text-4b] Struggle base: 1.1882  Spike threshold: 1.9586  Plateau threshold: 0.2087  Entropy direction: none (calibrated in 2.3s)
+    trivial max_ent=0.0171 correct=True func=add: Write a Python function called `add(a, b)` that re
+    trivial max_ent=0.2987 correct=True func=is_even: Write a Python function called `is_even(n)` that r
+    trivial max_ent=0.0182 correct=True func=square: Write a Python function called `square(x)` that re
+    medium  max_ent=0.6841 correct=True func=count_by_key: Write a Python function called `count_by_key(items
+    medium  max_ent=1.3057 correct=True func=merge_sorted: Write a Python function called `merge_sorted(a, b)
+
+======================================================================
+PHASE 1: PROBE (6 repeats x 18 tasks)
+======================================================================
+  Probe: filter (assembly) r0... 0/4  max_ent=0.693  spike_q=0  err=logic  [1/108]
+  Probe: filter (assembly) r1... 0/4  max_ent=0.692  spike_q=2  err=logic  [2/108]
+  Probe: filter (assembly) r2... 0/4  max_ent=0.692  spike_q=2  err=logic  [3/108]  eta~3m05s
+  Probe: filter (assembly) r3... 0/4  max_ent=0.692  spike_q=2  err=logic  [4/108]  eta~3m03s
+  Probe: filter (assembly) r4... 0/4  max_ent=0.692  spike_q=2  err=logic  [5/108]  eta~3m01s
+  Probe: filter (assembly) r5... 0/4  max_ent=0.692  spike_q=2  err=logic  [6/108]  eta~3m00s
+  Probe: report (assembly) r0... OK  max_ent=1.139  spike_q=0  err=logic  [7/108]  eta~3m03s
+  Probe: report (assembly) r1... 1/3  max_ent=1.193  spike_q=0  err=assertion  [8/108]  eta~3m05s
+  Probe: report (assembly) r2... 1/3  max_ent=1.193  spike_q=0  err=assertion  [9/108]  eta~3m07s
+  Probe: report (assembly) r3... 1/3  max_ent=1.193  spike_q=0  err=assertion  [10/108]  eta~3m07s
+  Probe: report (assembly) r4... 1/3  max_ent=1.193  spike_q=0  err=assertion  [11/108]  eta~3m07s
+  Probe: report (assembly) r5... 1/3  max_ent=1.193  spike_q=0  err=assertion  [12/108]  eta~3m08s
+  Probe: cache (assembly) r0... 0/3  max_ent=1.038  spike_q=3  err=assertion  [13/108]  eta~3m09s
+  Probe: cache (assembly) r1... 0/3  max_ent=1.029  spike_q=3  err=assertion  [14/108]  eta~3m10s
+  Probe: cache (assembly) r2... 0/3  max_ent=1.029  spike_q=3  err=assertion  [15/108]  eta~3m10s
+  Probe: cache (assembly) r3... 0/3  max_ent=1.029  spike_q=3  err=assertion  [16/108]  eta~3m09s
+  Probe: cache (assembly) r4... 0/3  max_ent=1.029  spike_q=3  err=assertion  [17/108]  eta~3m09s
+  Probe: cache (assembly) r5... 0/3  max_ent=1.029  spike_q=3  err=assertion  [18/108]  eta~3m08s
+  Probe: validator (assembly) r0... 2/3  max_ent=1.089  spike_q=2  err=logic  [19/108]  eta~3m04s
+  Probe: validator (assembly) r1... 2/3  max_ent=1.125  spike_q=2  err=logic  [20/108]  eta~3m00s
+  Probe: validator (assembly) r2... 2/3  max_ent=1.125  spike_q=2  err=logic  [21/108]  eta~2m58s
+  Probe: validator (assembly) r3... 2/3  max_ent=1.125  spike_q=2  err=logic  [22/108]  eta~2m56s
+  Probe: validator (assembly) r4... 2/3  max_ent=1.125  spike_q=2  err=logic  [23/108]  eta~2m53s
+  Probe: validator (assembly) r5... 2/3  max_ent=1.125  spike_q=2  err=logic  [24/108]  eta~2m51s
+  Probe: pipeline (assembly) r0... 0/4  max_ent=0.818  spike_q=2  err=logic  [25/108]  eta~2m48s
+  Probe: pipeline (assembly) r1... 0/4  max_ent=0.736  spike_q=2  err=logic  [26/108]  eta~2m45s
+  Probe: pipeline (assembly) r2... 0/4  max_ent=0.736  spike_q=2  err=logic  [27/108]  eta~2m41s
+  Probe: pipeline (assembly) r3... 0/4  max_ent=0.736  spike_q=2  err=logic  [28/108]  eta~2m36s
+  Probe: pipeline (assembly) r4... 0/4  max_ent=0.736  spike_q=2  err=logic  [29/108]  eta~2m32s
+  Probe: pipeline (assembly) r5... 0/4  max_ent=0.736  spike_q=2  err=logic  [30/108]  eta~2m28s
+  Probe: merger (assembly) r0... OK  max_ent=1.208  spike_q=0  err=logic  [31/108]  eta~2m22s
+  Probe: merger (assembly) r1... OK  max_ent=1.258  spike_q=0  err=logic  [32/108]  eta~2m16s
+  Probe: merger (assembly) r2... OK  max_ent=1.258  spike_q=0  err=logic  [33/108]  eta~2m10s
+  Probe: merger (assembly) r3... OK  max_ent=1.258  spike_q=0  err=logic  [34/108]  eta~2m04s
+  Probe: merger (assembly) r4... OK  max_ent=1.258  spike_q=0  err=logic  [35/108]  eta~1m58s
+  Probe: merger (assembly) r5... OK  max_ent=1.258  spike_q=0  err=logic  [36/108]  eta~1m53s
+  Probe: counter (assembly) r0... OK  max_ent=0.775  spike_q=2  err=logic  [37/108]  eta~1m49s
+  Probe: counter (assembly) r1... OK  max_ent=0.829  spike_q=1  err=logic  [38/108]  eta~1m46s
+  Probe: counter (assembly) r2... OK  max_ent=0.829  spike_q=1  err=logic  [39/108]  eta~1m46s
+  Probe: counter (assembly) r3... OK  max_ent=0.829  spike_q=1  err=logic  [40/108]  eta~1m45s
+  Probe: counter (assembly) r4... OK  max_ent=0.829  spike_q=1  err=logic  [41/108]  eta~1m44s
+  Probe: counter (assembly) r5... OK  max_ent=0.829  spike_q=1  err=logic  [42/108]  eta~1m44s
+  Probe: scheduler (assembly) r0... OK  max_ent=0.692  spike_q=1  err=logic  [43/108]  eta~1m41s
+  Probe: scheduler (assembly) r1... OK  max_ent=0.993  spike_q=3  err=logic  [44/108]  eta~1m39s
+  Probe: scheduler (assembly) r2... OK  max_ent=0.993  spike_q=3  err=logic  [45/108]  eta~1m37s
+  Probe: scheduler (assembly) r3... OK  max_ent=0.993  spike_q=3  err=logic  [46/108]  eta~1m34s
+  Probe: scheduler (assembly) r4... OK  max_ent=0.993  spike_q=3  err=logic  [47/108]  eta~1m32s
+  Probe: scheduler (assembly) r5... OK  max_ent=0.993  spike_q=3  err=logic  [48/108]  eta~1m30s
+  Probe: converter (assembly) r0... OK  max_ent=1.138  spike_q=1  err=logic  [49/108]  eta~1m30s
+  Probe: converter (assembly) r1... OK  max_ent=1.177  spike_q=2  err=logic  [50/108]  eta~1m30s
+  Probe: converter (assembly) r2... OK  max_ent=1.177  spike_q=2  err=logic  [51/108]  eta~1m31s
+  Probe: converter (assembly) r3... OK  max_ent=1.177  spike_q=2  err=logic  [52/108]  eta~1m31s
+  Probe: converter (assembly) r4... OK  max_ent=1.177  spike_q=2  err=logic  [53/108]  eta~1m32s
+  Probe: converter (assembly) r5... OK  max_ent=1.177  spike_q=2  err=logic  [54/108]  eta~1m32s
+  Probe: indexer (assembly) r0... OK  max_ent=1.094  spike_q=0  err=logic  [55/108]  eta~1m30s
+  Probe: indexer (assembly) r1... OK  max_ent=1.068  spike_q=2  err=logic  [56/108]  eta~1m29s
+  Probe: indexer (assembly) r2... OK  max_ent=1.068  spike_q=2  err=logic  [57/108]  eta~1m26s
+  Probe: indexer (assembly) r3... OK  max_ent=1.068  spike_q=2  err=logic  [58/108]  eta~1m22s
+  Probe: indexer (assembly) r4... OK  max_ent=1.068  spike_q=2  err=logic  [59/108]  eta~1m19s
+  Probe: indexer (assembly) r5... OK  max_ent=1.068  spike_q=2  err=logic  [60/108]  eta~1m16s
+  Probe: fix_offbyone (assembly) r0... OK  max_ent=0.690  spike_q=3  err=logic  [61/108]  eta~1m10s
+  Probe: fix_offbyone (assembly) r1... OK  max_ent=0.650  spike_q=3  err=logic  [62/108]  eta~1m05s
+  Probe: fix_offbyone (assembly) r2... OK  max_ent=0.650  spike_q=3  err=logic  [63/108]  eta~1m00s
+  Probe: fix_offbyone (assembly) r3... OK  max_ent=0.650  spike_q=3  err=logic  [64/108]  eta~56s
+  Probe: fix_offbyone (assembly) r4... OK  max_ent=0.650  spike_q=3  err=logic  [65/108]  eta~53s
+  Probe: fix_offbyone (assembly) r5... OK  max_ent=0.650  spike_q=3  err=logic  [66/108]  eta~49s
+  Probe: add_errorhandling (assembly) r0... OK  max_ent=1.080  spike_q=0  err=logic  [67/108]  eta~47s
+  Probe: add_errorhandling (assembly) r1... OK  max_ent=1.108  spike_q=0  err=logic  [68/108]  eta~45s
+  Probe: add_errorhandling (assembly) r2... OK  max_ent=1.108  spike_q=0  err=logic  [69/108]  eta~41s
+  Probe: add_errorhandling (assembly) r3... OK  max_ent=1.108  spike_q=0  err=logic  [70/108]  eta~38s
+  Probe: add_errorhandling (assembly) r4... OK  max_ent=1.108  spike_q=0  err=logic  [71/108]  eta~35s
+  Probe: add_errorhandling (assembly) r5... OK  max_ent=1.108  spike_q=0  err=logic  [72/108]  eta~32s
+  Probe: refactor_rename (assembly) r0... OK  max_ent=1.268  spike_q=2  err=logic  [73/108]  eta~28s
+  Probe: refactor_rename (assembly) r1... OK  max_ent=1.421  spike_q=2  err=logic  [74/108]  eta~24s
+  Probe: refactor_rename (assembly) r2... OK  max_ent=1.421  spike_q=2  err=logic  [75/108]  eta~22s
+  Probe: refactor_rename (assembly) r3... OK  max_ent=1.421  spike_q=2  err=logic  [76/108]  eta~20s
+  Probe: refactor_rename (assembly) r4... OK  max_ent=1.421  spike_q=2  err=logic  [77/108]  eta~18s
+  Probe: refactor_rename (assembly) r5... OK  max_ent=1.421  spike_q=2  err=logic  [78/108]  eta~16s
+  Probe: api_client (assembly) r0... OK  max_ent=1.192  spike_q=1  err=logic  [79/108]  eta~16s
+  Probe: api_client (assembly) r1... OK  max_ent=1.240  spike_q=1  err=logic  [80/108]  eta~16s
+  Probe: api_client (assembly) r2... OK  max_ent=1.240  spike_q=1  err=logic  [81/108]  eta~18s
+  Probe: api_client (assembly) r3... OK  max_ent=1.240  spike_q=1  err=logic  [82/108]  eta~19s
+  Probe: api_client (assembly) r4... OK  max_ent=1.240  spike_q=1  err=logic  [83/108]  eta~20s
+  Probe: api_client (assembly) r5... OK  max_ent=1.240  spike_q=1  err=logic  [84/108]  eta~22s
+  Probe: rle_decode (function) r0... OK  max_ent=0.933  spike_q=1  err=logic  [85/108]  eta~22s
+  Probe: rle_decode (function) r1... OK  max_ent=0.874  spike_q=1  err=logic  [86/108]  eta~22s
+  Probe: rle_decode (function) r2... OK  max_ent=0.874  spike_q=1  err=logic  [87/108]  eta~21s
+  Probe: rle_decode (function) r3... OK  max_ent=0.874  spike_q=1  err=logic  [88/108]  eta~20s
+  Probe: rle_decode (function) r4... OK  max_ent=0.874  spike_q=1  err=logic  [89/108]  eta~19s
+  Probe: rle_decode (function) r5... OK  max_ent=0.874  spike_q=1  err=logic  [90/108]  eta~18s
+  Probe: missing_ranges (function) r0... OK  max_ent=0.806  spike_q=0  err=logic  [91/108]  eta~17s
+  Probe: missing_ranges (function) r1... OK  max_ent=0.808  spike_q=0  err=logic  [92/108]  eta~16s
+  Probe: missing_ranges (function) r2... OK  max_ent=0.808  spike_q=0  err=logic  [93/108]  eta~16s
+  Probe: missing_ranges (function) r3... OK  max_ent=0.808  spike_q=0  err=logic  [94/108]  eta~15s
+  Probe: missing_ranges (function) r4... OK  max_ent=0.808  spike_q=0  err=logic  [95/108]  eta~14s
+  Probe: missing_ranges (function) r5... OK  max_ent=0.808  spike_q=0  err=logic  [96/108]  eta~14s
+  Probe: merge_intervals (function) r0... OK  max_ent=0.703  spike_q=2  err=logic  [97/108]  eta~13s
+  Probe: merge_intervals (function) r1... OK  max_ent=0.676  spike_q=2  err=logic  [98/108]  eta~12s
+  Probe: merge_intervals (function) r2... OK  max_ent=0.676  spike_q=2  err=logic  [99/108]  eta~10s
+  Probe: merge_intervals (function) r3... OK  max_ent=0.676  spike_q=2  err=logic  [100/108]  eta~9s
+  Probe: merge_intervals (function) r4... OK  max_ent=0.676  spike_q=2  err=logic  [101/108]  eta~7s
+  Probe: merge_intervals (function) r5... OK  max_ent=0.676  spike_q=2  err=logic  [102/108]  eta~6s
+  Probe: normalize_path (function) r0... OK  max_ent=0.685  spike_q=1  err=logic  [103/108]  eta~5s
+  Probe: normalize_path (function) r1... OK  max_ent=0.667  spike_q=1  err=logic  [104/108]  eta~3s
+  Probe: normalize_path (function) r2... OK  max_ent=0.667  spike_q=1  err=logic  [105/108]  eta~2s
+  Probe: normalize_path (function) r3... OK  max_ent=0.667  spike_q=1  err=logic  [106/108]  eta~1s
+  Probe: normalize_path (function) r4... OK  max_ent=0.667  spike_q=1  err=logic  [107/108]  eta~0s
+  Probe: normalize_path (function) r5... OK  max_ent=0.667  spike_q=1  err=logic  [108/108]
+
+  Probe complete: 79/108 passed, 29 failures to sweep
+
+======================================================================
+PHASE 2: INTERVENTION SWEEP (29 failures x 7 interventions)
+======================================================================
+
+  Interventions for filter r0 (0/4, logic)
+    test_retry... 0/4  calls=1  max_ent=0.726  spike_q=3  [1/203]  eta~3m17s
+    temp_retry... 0/4  calls=1  max_ent=0.680  spike_q=0  [2/203]  eta~3m24s
+    skeleton_fill... 0/4  calls=2  max_ent=1.353  spike_q=0  [3/203]  eta~3m43s
+    arch_design... improved 1/4  calls=2  max_ent=1.298  spike_q=3  [4/203]  eta~4m37s
+    arch_trace_short... 0/4  calls=2  max_ent=0.727  spike_q=0  [5/203]  eta~6m38s
+    arch_trace_long... 0/4  calls=2  max_ent=0.842  spike_q=0  [6/203]  eta~10m29s
+    decompose... improved 2/4  calls=2  max_ent=1.648  spike_q=0  [7/203]  eta~14m22s
+
+  Interventions for filter r1 (0/4, logic)
+    test_retry... 0/4  calls=1  max_ent=0.746  spike_q=3  [8/203]  eta~14m28s
+    temp_retry... 0/4  calls=1  max_ent=0.685  spike_q=0  [9/203]  eta~14m31s
+    skeleton_fill... 0/4  calls=2  max_ent=1.351  spike_q=0  [10/203]  eta~14m43s
+    arch_design... improved 3/4  calls=2  max_ent=0.683  spike_q=0  [11/203]  eta~15m25s
+    arch_trace_short... 0/4  calls=2  max_ent=0.668  spike_q=1  [12/203]  eta~19m02s
+    arch_trace_long... improved 3/4  calls=2  max_ent=1.280  spike_q=2  [13/203]  eta~20m51s
+    decompose... improved 3/4  calls=2  max_ent=0.777  spike_q=2  [14/203]  eta~21m18s
+
+  Interventions for filter r2 (0/4, logic)
+    test_retry... 0/4  calls=1  max_ent=0.782  spike_q=3  [15/203]  eta~21m25s
+    temp_retry... 0/4  calls=1  max_ent=0.638  spike_q=3  [16/203]  eta~21m29s
+    skeleton_fill... 0/4  calls=2  max_ent=1.291  spike_q=0  [17/203]  eta~21m44s
+    arch_design... improved 2/4  calls=2  max_ent=1.581  spike_q=3  [18/203]  eta~25m11s
+    arch_trace_short... 0/4  calls=2  max_ent=0.819  spike_q=3  [19/203]  eta~27m01s
+    arch_trace_long... improved 3/4  calls=2  max_ent=1.701  spike_q=3  [20/203]  eta~30m26s
+    decompose... improved 3/4  calls=2  max_ent=0.692  spike_q=2  [21/203]  eta~30m38s
+
+  Interventions for filter r3 (0/4, logic)
+    test_retry... 0/4  calls=1  max_ent=0.780  spike_q=3  [22/203]  eta~30m30s
+    temp_retry... 0/4  calls=1  max_ent=0.638  spike_q=3  [23/203]  eta~30m10s
+    skeleton_fill... 0/4  calls=2  max_ent=1.291  spike_q=0  [24/203]  eta~29m29s
+    arch_design... improved 2/4  calls=2  max_ent=1.039  spike_q=1  [25/203]  eta~28m05s
+    arch_trace_short... 0/4  calls=2  max_ent=0.691  spike_q=0  [26/203]  eta~25m54s
+    arch_trace_long... improved 2/4  calls=2  max_ent=1.099  spike_q=3  [27/203]  eta~24m17s
+    decompose... improved 3/4  calls=2  max_ent=0.796  spike_q=2  [28/203]  eta~24m36s
+
+  Interventions for filter r4 (0/4, logic)
+    test_retry... 0/4  calls=1  max_ent=0.899  spike_q=2  [29/203]  eta~24m32s
+    temp_retry... 0/4  calls=1  max_ent=0.646  spike_q=0  [30/203]  eta~24m16s
+    skeleton_fill... 0/4  calls=2  max_ent=1.281  spike_q=0  [31/203]  eta~23m41s
+    arch_design... 0/4  calls=2  max_ent=0.655  spike_q=0  [32/203]  eta~23m32s
+    arch_trace_short... 0/4  calls=2  max_ent=1.034  spike_q=1  [33/203]  eta~23m24s
+    arch_trace_long... RECOVERED  calls=2  max_ent=0.693  spike_q=0  [34/203]  eta~24m43s
+    decompose... improved 3/4  calls=2  max_ent=1.129  spike_q=3  [35/203]  eta~27m45s
+
+  Interventions for filter r5 (0/4, logic)
+    test_retry... 0/4  calls=1  max_ent=0.844  spike_q=3  [36/203]  eta~27m36s
+    temp_retry... 0/4  calls=1  max_ent=0.646  spike_q=0  [37/203]  eta~27m17s
+    skeleton_fill... 0/4  calls=2  max_ent=1.351  spike_q=0  [38/203]  eta~24m13s
+    arch_design... improved 3/4  calls=2  max_ent=0.813  spike_q=0  [39/203]  eta~25m33s
+    arch_trace_short... 0/4  calls=2  max_ent=1.071  spike_q=3  [40/203]  eta~25m32s
+    arch_trace_long... improved 1/4  calls=2  max_ent=1.393  spike_q=3  [41/203]  eta~26m26s
+    decompose... improved 2/4  calls=2  max_ent=1.466  spike_q=2  [42/203]  eta~29m21s
+
+  Interventions for report r1 (1/3, assertion)
+    test_retry... improved 2/3  calls=1  max_ent=0.976  spike_q=2  [43/203]  eta~29m11s
+    temp_retry... RECOVERED  calls=1  max_ent=1.249  spike_q=0  [44/203]  eta~28m51s
+    skeleton_fill... RECOVERED  calls=2  max_ent=0.872  spike_q=0  [45/203]  eta~28m25s
+    arch_design... RECOVERED  calls=2  max_ent=1.474  spike_q=0  [46/203]  eta~27m31s
+    arch_trace_short... RECOVERED  calls=2  max_ent=0.935  spike_q=0  [47/203]  eta~28m34s
+    arch_trace_long... RECOVERED  calls=2  max_ent=1.158  spike_q=0  [48/203]  eta~29m33s
+    decompose... 0/3  calls=2  max_ent=0.963  spike_q=1  [49/203]  eta~29m53s
+
+  Interventions for report r2 (1/3, assertion)
+    test_retry... RECOVERED  calls=1  max_ent=1.086  spike_q=0  [50/203]  eta~29m43s
+    temp_retry... 1/3  calls=1  max_ent=1.266  spike_q=3  [51/203]  eta~29m25s
+    skeleton_fill... RECOVERED  calls=2  max_ent=1.283  spike_q=0  [52/203]  eta~26m34s
+    arch_design... 1/3  calls=2  max_ent=1.429  spike_q=3  [53/203]  eta~25m38s
+    arch_trace_short... 1/3  calls=2  max_ent=0.889  spike_q=1  [54/203]  eta~25m18s
+    arch_trace_long... RECOVERED  calls=2  max_ent=1.226  spike_q=2  [55/203]  eta~23m29s
+    decompose... improved 2/3  calls=2  max_ent=1.598  spike_q=0  [56/203]  eta~26m10s
+
+  Interventions for report r3 (1/3, assertion)
+    test_retry... RECOVERED  calls=1  max_ent=1.086  spike_q=0  [57/203]  eta~26m00s
+    temp_retry... RECOVERED  calls=1  max_ent=1.070  spike_q=0  [58/203]  eta~25m43s
+    skeleton_fill... RECOVERED  calls=2  max_ent=1.310  spike_q=0  [59/203]  eta~22m59s
+    arch_design... RECOVERED  calls=2  max_ent=1.200  spike_q=3  [60/203]  eta~22m40s
+    arch_trace_short... RECOVERED  calls=2  max_ent=0.864  spike_q=0  [61/203]  eta~22m56s
+    arch_trace_long... RECOVERED  calls=2  max_ent=0.927  spike_q=2  [62/203]  eta~22m36s
+    decompose... improved 2/3  calls=2  max_ent=0.883  spike_q=0  [63/203]  eta~22m46s
+
+  Interventions for report r4 (1/3, assertion)
+    test_retry... improved 2/3  calls=1  max_ent=1.341  spike_q=3  [64/203]  eta~22m35s
+    temp_retry... RECOVERED  calls=1  max_ent=1.138  spike_q=0  [65/203]  eta~22m17s
+    skeleton_fill... RECOVERED  calls=2  max_ent=0.783  spike_q=0  [66/203]  eta~21m52s
+    arch_design... 1/3  calls=2  max_ent=1.056  spike_q=1  [67/203]  eta~19m40s
+    arch_trace_short... 0/3  calls=2  max_ent=0.869  spike_q=2  [68/203]  eta~19m27s
+    arch_trace_long... 0/3  calls=2  max_ent=0.728  spike_q=1  [69/203]  eta~20m31s
+    decompose... improved 2/3  calls=2  max_ent=1.222  spike_q=2  [70/203]  eta~20m52s
+
+  Interventions for report r5 (1/3, assertion)
+    test_retry... RECOVERED  calls=1  max_ent=1.086  spike_q=0  [71/203]  eta~20m42s
+    temp_retry... 1/3  calls=1  max_ent=1.266  spike_q=3  [72/203]  eta~20m26s
+    skeleton_fill... improved 2/3  calls=2  max_ent=1.306  spike_q=0  [73/203]  eta~19m48s
+    arch_design... 0/3  calls=2  max_ent=1.760  spike_q=1  [74/203]  eta~20m48s
+    arch_trace_short... RECOVERED  calls=2  max_ent=0.960  spike_q=1  [75/203]  eta~22m02s
+    arch_trace_long... 0/3  calls=2  max_ent=0.940  spike_q=2  [76/203]  eta~20m38s
+    decompose... RECOVERED  calls=2  max_ent=1.329  spike_q=2  [77/203]  eta~22m53s
+
+  Interventions for cache r0 (0/3, assertion)
+    test_retry... 0/3  calls=1  max_ent=1.490  spike_q=3  [78/203]  eta~22m43s
+    temp_retry... 0/3  calls=1  max_ent=0.991  spike_q=3  [79/203]  eta~22m29s
+    skeleton_fill... RECOVERED  calls=2  max_ent=0.769  spike_q=2  [80/203]  eta~20m11s
+    arch_design... improved 1/3  calls=2  max_ent=1.164  spike_q=0  [81/203]  eta~20m56s
+    arch_trace_short... 0/3  calls=2  max_ent=1.713  spike_q=2  [82/203]  eta~20m24s
+    arch_trace_long... RECOVERED  calls=2  max_ent=0.692  spike_q=0  [83/203]  eta~21m07s
+    decompose... RECOVERED  calls=2  max_ent=1.086  spike_q=0  [84/203]  eta~23m11s
+
+  Interventions for cache r1 (0/3, assertion)
+    test_retry... 0/3  calls=1  max_ent=1.337  spike_q=0  [85/203]  eta~23m04s
+    temp_retry... 0/3  calls=1  max_ent=1.004  spike_q=2  [86/203]  eta~22m49s
+    skeleton_fill... RECOVERED  calls=2  max_ent=0.961  spike_q=1  [87/203]  eta~22m21s
+    arch_design... improved 1/3  calls=2  max_ent=0.913  spike_q=1  [88/203]  eta~21m25s
+    arch_trace_short... 0/3  calls=2  max_ent=0.855  spike_q=2  [89/203]  eta~21m56s
+    arch_trace_long... 0/3  calls=2  max_ent=1.228  spike_q=0  [90/203]  eta~23m26s
+    decompose... RECOVERED  calls=2  max_ent=1.614  spike_q=1  [91/203]  eta~25m20s
+
+  Interventions for cache r2 (0/3, assertion)
+    test_retry... 0/3  calls=1  max_ent=1.337  spike_q=0  [92/203]  eta~25m11s
+    temp_retry... 0/3  calls=1  max_ent=0.993  spike_q=3  [93/203]  eta~24m56s
+    skeleton_fill... RECOVERED  calls=2  max_ent=0.886  spike_q=2  [94/203]  eta~22m45s
+    arch_design... 0/3  calls=2  max_ent=0.858  spike_q=1  [95/203]  eta~20m53s
+    arch_trace_short... RECOVERED  calls=2  max_ent=1.047  spike_q=1  [96/203]  eta~21m40s
+    arch_trace_long... 0/3  calls=2  max_ent=1.418  spike_q=1  [97/203]  eta~20m56s
+    decompose... RECOVERED  calls=2  max_ent=0.800  spike_q=1  [98/203]  eta~21m13s
+
+  Interventions for cache r3 (0/3, assertion)
+    test_retry... 0/3  calls=1  max_ent=1.337  spike_q=0  [99/203]  eta~21m02s
+    temp_retry... 0/3  calls=1  max_ent=0.955  spike_q=2  [100/203]  eta~20m47s
+    skeleton_fill... RECOVERED  calls=2  max_ent=0.886  spike_q=2  [101/203]  eta~18m43s
+    arch_design... 0/3  calls=2  max_ent=1.247  spike_q=3  [102/203]  eta~18m53s
+    arch_trace_short... RECOVERED  calls=2  max_ent=1.303  spike_q=1  [103/203]  eta~19m38s
+    arch_trace_long... 0/3  calls=2  max_ent=1.616  spike_q=3  [104/203]  eta~19m29s
+    decompose... 0/3  calls=2  max_ent=2.091  spike_q=1  [105/203]  eta~21m10s
+
+  Interventions for cache r4 (0/3, assertion)
+    test_retry... 0/3  calls=1  max_ent=1.337  spike_q=0  [106/203]  eta~21m00s
+    temp_retry... 0/3  calls=1  max_ent=0.897  spike_q=2  [107/203]  eta~20m41s
+    skeleton_fill... RECOVERED  calls=2  max_ent=1.005  spike_q=2  [108/203]  eta~20m14s
+    arch_design... improved 2/3  calls=2  max_ent=1.234  spike_q=0  [109/203]  eta~18m33s
+    arch_trace_short... 0/3  calls=2  max_ent=1.533  spike_q=1  [110/203]  eta~17m37s
+    arch_trace_long... 0/3  calls=2  max_ent=1.364  spike_q=2  [111/203]  eta~17m00s
+    decompose... RECOVERED  calls=2  max_ent=1.664  spike_q=1  [112/203]  eta~18m28s
+
+  Interventions for cache r5 (0/3, assertion)
+    test_retry... 0/3  calls=1  max_ent=1.337  spike_q=0  [113/203]  eta~18m18s
+    temp_retry... 0/3  calls=1  max_ent=1.004  spike_q=2  [114/203]  eta~18m04s
+    skeleton_fill... RECOVERED  calls=2  max_ent=0.886  spike_q=2  [115/203]  eta~17m38s
+    arch_design... RECOVERED  calls=2  max_ent=1.337  spike_q=0  [116/203]  eta~16m08s
+    arch_trace_short... 0/3  calls=2  max_ent=1.529  spike_q=1  [117/203]  eta~15m30s
+    arch_trace_long... 0/3  calls=2  max_ent=1.419  spike_q=3  [118/203]  eta~16m33s
+    decompose... RECOVERED  calls=2  max_ent=1.146  spike_q=3  [119/203]  eta~17m50s
+
+  Interventions for validator r0 (2/3, logic)
+    test_retry... 2/3  calls=1  max_ent=1.227  spike_q=2  [120/203]  eta~17m35s
+    temp_retry... 1/3  calls=1  max_ent=1.233  spike_q=3  [121/203]  eta~17m16s
+    skeleton_fill... 1/3  calls=2  max_ent=1.480  spike_q=2  [122/203]  eta~15m36s
+    arch_design... 2/3  calls=2  max_ent=1.107  spike_q=1  [123/203]  eta~15m21s
+    arch_trace_short... 1/3  calls=2  max_ent=0.730  spike_q=2  [124/203]  eta~14m08s
+    arch_trace_long... 0/3  calls=2  max_ent=1.308  spike_q=3  [125/203]  eta~13m47s
+    decompose... 0/3  calls=2  max_ent=0.703  spike_q=3  [126/203]  eta~13m41s
+
+  Interventions for validator r1 (2/3, logic)
+    test_retry... 2/3  calls=1  max_ent=1.168  spike_q=2  [127/203]  eta~13m28s
+    temp_retry... 0/3  calls=1  max_ent=1.136  spike_q=3  [128/203]  eta~13m12s
+    skeleton_fill... 0/3  calls=2  max_ent=1.331  spike_q=2  [129/203]  eta~12m50s
+    arch_design... 1/3  calls=2  max_ent=1.333  spike_q=1  [130/203]  eta~13m10s
+    arch_trace_short... 1/3  calls=2  max_ent=0.708  spike_q=0  [131/203]  eta~12m33s
+    arch_trace_long... 1/3  calls=2  max_ent=1.220  spike_q=2  [132/203]  eta~11m48s
+    decompose... 1/3  calls=2  max_ent=1.536  spike_q=3  [133/203]  eta~12m51s
+
+  Interventions for validator r2 (2/3, logic)
+    test_retry... 1/3  calls=1  max_ent=1.183  spike_q=2  [134/203]  eta~12m37s
+    temp_retry... 1/3  calls=1  max_ent=1.266  spike_q=3  [135/203]  eta~12m21s
+    skeleton_fill... 0/3  calls=2  max_ent=1.731  spike_q=1  [136/203]  eta~11m57s
+    arch_design... 1/3  calls=2  max_ent=0.761  spike_q=3  [137/203]  eta~11m26s
+    arch_trace_short... 0/3  calls=2  max_ent=1.151  spike_q=3  [138/203]  eta~11m09s
+    arch_trace_long... 1/3  calls=2  max_ent=1.075  spike_q=1  [139/203]  eta~10m34s
+    decompose... 2/3  calls=2  max_ent=1.177  spike_q=3  [140/203]  eta~11m32s
+
+  Interventions for validator r3 (2/3, logic)
+    test_retry... 2/3  calls=1  max_ent=1.116  spike_q=2  [141/203]  eta~11m22s
+    temp_retry... 2/3  calls=1  max_ent=0.998  spike_q=3  [142/203]  eta~11m07s
+    skeleton_fill... 0/3  calls=2  max_ent=1.731  spike_q=1  [143/203]  eta~9m53s
+    arch_design... 1/3  calls=2  max_ent=1.568  spike_q=3  [144/203]  eta~10m24s
+    arch_trace_short... 0/3  calls=2  max_ent=1.101  spike_q=3  [145/203]  eta~10m13s
+    arch_trace_long... 2/3  calls=2  max_ent=1.688  spike_q=3  [146/203]  eta~10m57s
+    decompose... 1/3  calls=2  max_ent=1.019  spike_q=1  [147/203]  eta~11m47s
+
+  Interventions for validator r4 (2/3, logic)
+    test_retry... 2/3  calls=1  max_ent=1.150  spike_q=2  [148/203]  eta~11m34s
+    temp_retry... 0/3  calls=1  max_ent=1.266  spike_q=3  [149/203]  eta~11m18s
+    skeleton_fill... 1/3  calls=2  max_ent=1.493  spike_q=1  [150/203]  eta~10m12s
+    arch_design... 1/3  calls=2  max_ent=1.451  spike_q=3  [151/203]  eta~10m31s
+    arch_trace_short... 1/3  calls=2  max_ent=1.236  spike_q=2  [152/203]  eta~10m41s
+    arch_trace_long... 1/3  calls=2  max_ent=0.846  spike_q=3  [153/203]  eta~10m28s
+    decompose... 1/3  calls=2  max_ent=0.693  spike_q=1  [154/203]  eta~10m21s
+
+  Interventions for validator r5 (2/3, logic)
+    test_retry... 2/3  calls=1  max_ent=1.365  spike_q=2  [155/203]  eta~10m09s
+    temp_retry... 0/3  calls=1  max_ent=1.330  spike_q=3  [156/203]  eta~9m52s
+    skeleton_fill... 2/3  calls=2  max_ent=1.501  spike_q=2  [157/203]  eta~9m32s
+    arch_design... 1/3  calls=2  max_ent=2.168  spike_q=2  [158/203]  eta~9m21s
+    arch_trace_short... 1/3  calls=2  max_ent=0.825  spike_q=2  [159/203]  eta~9m14s
+    arch_trace_long... 0/3  calls=2  max_ent=1.434  spike_q=3  [160/203]  eta~9m01s
+    decompose... 1/3  calls=2  max_ent=1.418  spike_q=1  [161/203]  eta~9m34s
+
+  Interventions for pipeline r0 (0/4, logic)
+    test_retry... RECOVERED  calls=1  max_ent=0.695  spike_q=0  [162/203]  eta~9m21s
+    temp_retry... 0/4  calls=1  max_ent=0.693  spike_q=0  [163/203]  eta~9m04s
+    skeleton_fill... RECOVERED  calls=2  max_ent=1.032  spike_q=0  [164/203]  eta~8m10s
+    arch_design... 0/4  calls=2  max_ent=1.265  spike_q=3  [165/203]  eta~7m58s
+    arch_trace_short... 0/4  calls=2  max_ent=0.648  spike_q=0  [166/203]  eta~7m45s
+    arch_trace_long... RECOVERED  calls=2  max_ent=0.809  spike_q=0  [167/203]  eta~7m32s
+    decompose... RECOVERED  calls=2  max_ent=2.302  spike_q=1  [168/203]  eta~7m58s
+
+  Interventions for pipeline r1 (0/4, logic)
+    test_retry... RECOVERED  calls=1  max_ent=0.677  spike_q=3  [169/203]  eta~7m45s
+    temp_retry... 0/4  calls=1  max_ent=0.693  spike_q=0  [170/203]  eta~7m29s
+    skeleton_fill... RECOVERED  calls=2  max_ent=0.961  spike_q=0  [171/203]  eta~6m41s
+    arch_design... RECOVERED  calls=2  max_ent=0.854  spike_q=0  [172/203]  eta~6m01s
+    arch_trace_short... 0/4  calls=2  max_ent=0.947  spike_q=0  [173/203]  eta~5m34s
+    arch_trace_long... 0/4  calls=2  max_ent=1.084  spike_q=2  [174/203]  eta~5m36s
+    decompose... RECOVERED  calls=2  max_ent=0.731  spike_q=2  [175/203]  eta~5m53s
+
+  Interventions for pipeline r2 (0/4, logic)
+    test_retry... RECOVERED  calls=1  max_ent=0.664  spike_q=3  [176/203]  eta~5m41s
+    temp_retry... 0/4  calls=1  max_ent=0.694  spike_q=0  [177/203]  eta~5m26s
+    skeleton_fill... RECOVERED  calls=2  max_ent=0.842  spike_q=0  [178/203]  eta~4m47s
+    arch_design... 0/4  calls=2  max_ent=0.579  spike_q=0  [179/203]  eta~4m41s
+    arch_trace_short... 0/4  calls=2  max_ent=0.692  spike_q=1  [180/203]  eta~4m16s
+    arch_trace_long... improved 1/4  calls=2  max_ent=0.714  spike_q=0  [181/203]  eta~3m51s
+    decompose... RECOVERED  calls=2  max_ent=1.505  spike_q=3  [182/203]  eta~4m04s
+
+  Interventions for pipeline r3 (0/4, logic)
+    test_retry... RECOVERED  calls=1  max_ent=0.684  spike_q=3  [183/203]  eta~3m52s
+    temp_retry... 0/4  calls=1  max_ent=0.693  spike_q=0  [184/203]  eta~3m40s
+    skeleton_fill... RECOVERED  calls=2  max_ent=0.961  spike_q=0  [185/203]  eta~3m09s
+    arch_design... RECOVERED  calls=2  max_ent=0.885  spike_q=2  [186/203]  eta~2m56s
+    arch_trace_short... 0/4  calls=2  max_ent=0.880  spike_q=1  [187/203]  eta~2m40s
+    arch_trace_long... 0/4  calls=2  max_ent=1.447  spike_q=1  [188/203]  eta~2m23s
+    decompose... RECOVERED  calls=2  max_ent=1.196  spike_q=0  [189/203]  eta~2m29s
+
+  Interventions for pipeline r4 (0/4, logic)
+    test_retry... RECOVERED  calls=1  max_ent=0.694  spike_q=3  [190/203]  eta~2m19s
+    temp_retry... 0/4  calls=1  max_ent=0.693  spike_q=0  [191/203]  eta~2m08s
+    skeleton_fill... RECOVERED  calls=2  max_ent=0.961  spike_q=0  [192/203]  eta~1m55s
+    arch_design... RECOVERED  calls=2  max_ent=0.888  spike_q=0  [193/203]  eta~1m50s
+    arch_trace_short... 0/4  calls=2  max_ent=0.672  spike_q=1  [194/203]  eta~1m44s
+    arch_trace_long... 0/4  calls=2  max_ent=0.975  spike_q=0  [195/203]  eta~1m28s
+    decompose... RECOVERED  calls=2  max_ent=1.566  spike_q=0  [196/203]  eta~1m25s
+
+  Interventions for pipeline r5 (0/4, logic)
+    test_retry... RECOVERED  calls=1  max_ent=0.974  spike_q=0  [197/203]  eta~1m13s
+    temp_retry... 0/4  calls=1  max_ent=0.693  spike_q=0  [198/203]  eta~1m01s
+    skeleton_fill... RECOVERED  calls=2  max_ent=1.032  spike_q=0  [199/203]  eta~44s
+    arch_design... RECOVERED  calls=2  max_ent=1.271  spike_q=0  [200/203]  eta~32s
+    arch_trace_short... 0/4  calls=2  max_ent=0.827  spike_q=2  [201/203]  eta~22s
+    arch_trace_long... RECOVERED  calls=2  max_ent=0.700  spike_q=0  [202/203]  eta~11s
+    decompose... RECOVERED  calls=2  max_ent=1.377  spike_q=0  [203/203]
+
+======================================================================
+PHASE 3: ANALYSIS
+======================================================================
+
+======================================================================
+PHASE 4: RECOMMENDATION
+======================================================================
+Calibration Report: granite
+======================================================================
+Date: 2026-09-04 14:40
+Probe runs: 108  Failures: 29  Intervention runs: 203
+
+ENTROPY DIRECTION
+----------------------------------------
+  Direction: none
+  Basis: difference is not distinguishable from chance (permutation p=0.562, needs p<0.05)
+  (Unfiltered sign of the difference was high=good — reported here for transparency only. It did not survive testing and must not be used as a finding.)
+  Separation: 0.03
+  Permutation p: 0.5617
+  Statistical power: underpowered
+    This run could only reliably detect an effect of d>=0.61; the
+    effect it saw was d=+0.13. That means this run cannot tell 'no
+    entropy signal' apart from 'too few failures to see one'.
+    Confirming an effect this small would take --repeats 137, which is
+    not a practical run. Treat entropy as unusable for this model:
+    even if the effect is real, it is too small to route decisions on.
+  OK mean max_entropy: 0.9778
+  Fail mean max_entropy: 0.9487
+  Samples: 79 ok, 29 fail
+
+SIGNAL SCAN (all candidates, corrected)
+----------------------------------------
+  22 signals tested, Benjamini-Hochberg FDR, alpha=0.05
+  signal                         d        p    p_adj  usable
+  n_semantic                -0.891   0.0001   0.0007  YES
+  n_tokens                  -0.891   0.0001   0.0007  YES
+  spike_token_idx           -0.902   0.0001   0.0007  YES
+  plateau_start_quartile    -0.798   0.0005   0.0027  YES
+  first3_mean               +0.535   0.0133   0.0546  
+  first_token_entropy       +0.525   0.0149   0.0546  
+  first_to_max_ratio        +0.505   0.0186   0.0585  
+  first10_mean              -0.473   0.0298   0.0787  
+  spike_quartile            -0.467   0.0322   0.0787  
+  spike_relative_pos        -0.393   0.0714   0.1571  
+  early_vs_rest             -0.377   0.0842   0.1684  
+  first10_std               -0.347   0.1133   0.2077  
+  first10_max               -0.302   0.1690   0.2860  
+  early_slope               -0.290   0.1851   0.2909  
+  q_slope                   -0.266   0.2232   0.3274  
+  mean_entropy              -0.224   0.3026   0.4056  
+  tail_entropy              -0.223   0.3134   0.4056  
+  q_argmax                  -0.205   0.4001   0.4890  
+  q_curvature               -0.158   0.4765   0.5517  
+  max_entropy               +0.127   0.5617   0.6179  
+  first5_mean               -0.058   0.8062   0.8446  
+  head_entropy              -0.020   0.9240   0.9240  
+  --> Usable signal: spike_token_idx (high=bad, d=-0.902, p_adj=0.0007)
+
+SPIKE LOCATION
+----------------------------------------
+  OK spike quartiles: [0, 0, 0, 0, 0, 0, 0, 2, 1, 1, 1, 1, 1, 1, 3, 3, 3, 3, 3, 1, 2, 2, 2, 2, 2, 0, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1]
+  Fail spike quartiles: [0, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2]
+  OK mean spike pos: 0.463
+  Fail mean spike pos: 0.57
+  Location difference: 0.107 (small)
+
+SPIKE THRESHOLD (CALIBRATED)
+----------------------------------------
+  No usable threshold for this model.
+  Reason: No entropy threshold is shipped for this model: difference is not distinguishable from chance (permutation p=0.562, needs p<0.05). Fitting a cut point to a difference this size would produce a number that looks actionable and is not.
+
+COVERAGE MATRIX
+----------------------------------------
+  Total failures: 29
+  Total recoverable: 18
+  Intervention            Recovered   Unique
+  test_retry                      9        0
+  temp_retry                      3        0
+  skeleton_fill                  16        0
+  arch_design                     7        0
+  arch_trace_short                5        0
+  arch_trace_long                 7        1
+  decompose                      12        0
+
+PER-ERROR-TYPE EFFECTIVENESS
+----------------------------------------
+  logic:
+    test_retry             6/18 (33%)
+    temp_retry             0/18 (0%)
+    skeleton_fill          6/18 (33%)
+    arch_design            4/18 (22%)
+    arch_trace_short       0/18 (0%)
+    arch_trace_long        3/18 (17%)
+    decompose              6/18 (33%)
+  assertion:
+    test_retry             3/11 (27%)
+    temp_retry             3/11 (27%)
+    skeleton_fill          10/11 (91%)
+    arch_design            3/11 (27%)
+    arch_trace_short       5/11 (45%)
+    arch_trace_long        4/11 (36%)
+    decompose              6/11 (55%)
+
+RECOMMENDED INTERVENTION ORDER (greedy set cover)
+----------------------------------------
+  1. skeleton_fill          +16 new recoveries
+  2. arch_trace_long        +1 new recoveries
+  3. arch_trace_short       +1 new recoveries
+
+ARCHITECT SPIKE vs CODER QUALITY
+----------------------------------------
+  Recovered: arch spike quartiles = [0, 0, 0, 0, 2, 3, 0, 2, 1, 0, 1, 1, 0, 0, 0, 2, 0, 0, 0]
+  Not recovered: arch spike quartiles = [3, 0, 0, 0, 1, 2, 3, 3, 3, 1, 0, 3, 0, 1, 0, 3, 3, 3, 1, 1, 2, 1, 1, 2, 0, 2, 1, 2, 0, 1, 1, 3, 3, 0, 1, 2, 1, 3, 1, 2, 3, 1, 0, 2, 3, 3, 1, 3, 3, 3, 3, 2, 3, 2, 2, 3, 3, 0, 0, 2, 0, 1, 0, 1, 1, 1, 0, 2]
+
+RECOMMENDED COMBO
+----------------------------------------
+  Creation (initial gen):
+    - No entropy gate for this model. No entropy threshold is shipped for this model: difference is not distinguishable from chance (permutation p=0.562, needs p<0.05). Fitting a cut point to a difference this size would produce a number that looks actionable and is not.
+    - Generate normally and rely on the repair order below. This is a result, not a gap: an entropy gate here would cost compute and buy nothing.
+    - Entropy is NOT a useful signal for this model; skip spike detection
+  Coding (main approach):
+    - Initial gen with interface block (condition B)
+    - On failure: test_retry (feed failures back)
+  Deconstruction:
+    - Decompose recovered 12 failures (0 unique)
+    - Use selectively (only on repeated failure)
+  Repair (escalation order):
+    1. skeleton_fill
+    2. arch_trace_long
+    3. arch_trace_short
+
+
+  Profile saved: C:\Users\charl\OneDrive\Documents\SwarmChat-refactor-backend-orchestrator-models-5635004110595603637\SwarmChat-refactor-backend-orchestrator-models-5635004110595603637\benchmarks\calibration-kit\_calibration_granite.json
+  Report saved: C:\Users\charl\OneDrive\Documents\SwarmChat-refactor-backend-orchestrator-models-5635004110595603637\SwarmChat-refactor-backend-orchestrator-models-5635004110595603637\benchmarks\calibration-kit\_calibration_granite_report.txt
+  Raw data saved: C:\Users\charl\OneDrive\Documents\SwarmChat-refactor-backend-orchestrator-models-5635004110595603637\SwarmChat-refactor-backend-orchestrator-models-5635004110595603637\benchmarks\calibration-kit\_calibration_granite_raw.jsonl

@@ -183,12 +183,15 @@ coverage matrix: which interventions fix which failures.
 
 From the probe + intervention data, compute:
 
-- **Entropy signal ranking:** 9 signals (head_entropy, max_entropy,
-  mean_entropy, n_tokens, n_semantic, spike_position, spike_position_pct,
-  plateau_start, plateau_start_pct) ranked by how well they separate
-  correct from incorrect outputs. The best signal, its direction
-  (higher_means_bad or higher_means_good), and its threshold are
-  extracted.
+- **Entropy signal scan, corrected for multiple comparisons.** Every
+  numeric entropy statistic (head_entropy, max_entropy, mean_entropy,
+  tail_entropy, n_tokens, n_semantic, spike_token_idx, spike_quartile,
+  spike_relative_pos, plateau, plateau_start_quartile) is tested against
+  the same pass/fail data. See "Statistical method" below — this step is
+  where the kit is most likely to fool itself, and the correction is not
+  optional.
+- **A direction is only reported if it survives testing.** Separation
+  alone is not evidence.
 - **Coverage matrix:** which interventions recovered which failures,
   including unique coverage (failures only this intervention fixed).
 - **Greedy set cover:** the minimum set of interventions that covers the
@@ -197,6 +200,82 @@ From the probe + intervention data, compute:
   error type (syntax, name_error, logic, etc.).
 - **Architect spike vs coder quality:** does the architect's entropy spike
   location predict whether the coder will recover?
+
+### Statistical method (why most runs report "none")
+
+This section exists because an earlier version of this kit got it wrong,
+and the mistake is easy to make.
+
+**The failure mode.** `entropy_direction` used to be decided by the sign of
+a difference in two group means, with no test. If the mean max_entropy of
+correct generations exceeded that of incorrect ones, the kit reported
+"high=good"; otherwise "high=bad". "none" was reachable only on exact float
+equality, so it never happened. A threshold was then fitted to that
+direction and shipped. Every entropy finding published before 2026-09-04
+came out of that path, and re-testing showed all of them were noise — one
+model's documented direction flipped sign on a clean re-run.
+
+**What the kit does now.**
+
+1. **Permutation test.** The observed difference in means is compared
+   against 20,000 random relabellings of the same data, with a fixed seed
+   so any given dataset yields a reproducible p-value. No scipy dependency.
+2. **Minimum effect size.** A difference can be statistically detectable
+   and still too small to route decisions on. A direction also has to clear
+   a separation floor of 0.08.
+3. **Fails closed.** Anything that doesn't clear both is reported as
+   `none`, with the ungated sign preserved as
+   `raw_direction_before_gating` and explicitly labelled as not a finding.
+4. **No threshold without a direction.** A cut point fitted to a
+   non-signal is a cut point fitted to noise. The kit also no longer falls
+   back to a hardcoded default threshold on insufficient data — that
+   handed out an invented number that read as measured.
+5. **Multiple-comparison correction.** The scan tests ~11 statistics
+   against the same outcome. Keeping whichever clears p<0.05 would find a
+   "signal" in pure noise about 11 x 5% of the time. Benjamini-Hochberg FDR
+   is applied across the whole scan, and a signal is called usable only if
+   its adjusted p clears alpha *and* |Cohen's d| >= 0.2. Statistics that
+   clear p<0.05 alone but not after correction are listed separately as
+   candidates for a pre-registered test — never as findings.
+6. **Statistical power is reported.** "This model has no entropy signal"
+   and "this run was too small to see one" are different answers. Each run
+   reports the observed effect size, the smallest effect that sample could
+   have detected, and the `--repeats` value that would reach ~80% power.
+
+**Why this matters more here than in most tools.** The kit's selling point
+is that it searches a large candidate space for whatever pattern your
+specific model responds to. That is exactly the machinery that manufactures
+false findings when it is uncorrected. A search tool without a correction
+is a random-result generator with good ergonomics.
+
+**Consequence for the default settings.** `--repeats 2` produces 36 probes
+and typically 5-11 failures — enough to detect only effects of d >= 1.0.
+An entropy claim should not be published from a default-repeats run. Raise
+`--repeats` until the report says the run was adequately powered.
+
+**Honest current state.** `max_entropy` does not predict correctness on any
+of the three models calibrated so far. A trajectory-*shape* statistic does,
+on one of them (qwen3-4b-instruct: adjusted p = 0.009, held-out balanced
+accuracy 0.618), and not on the other two. Those are four separate per-model
+findings, not one finding and two failures.
+
+**What the disagreement means.** Pool those three models' records together
+and the per-model effects cancel — `spike_relative_pos` runs +0.196, +0.306
+and −0.393 across them and pools to d = −0.012, p = 0.925. A study that
+aggregates across models and looks for a rule that transfers would report no
+pattern here, and would be right about the aggregate and wrong about every
+model in it. See `research/FINDING_002_pooling_artifact.md`, including what
+that evidence does not yet establish.
+
+**Why the rigor above is not in tension with per-model claims.** All three
+checks — permutation test, correction, held-out split — run inside a single
+model's own data and never appeal to another model. They exist so that a
+per-model claim can still be wrong. Without them, "every model is different"
+would mean every model gets whatever story its noise suggests.
+
+The intervention and recovery layer is unaffected by any of this: recovery
+rates are direct measurements of "did this repair strategy fix this failure",
+not correlational claims, and they remain the kit's most solid output.
 
 ### Architect calibration (when an architect model is provided)
 
@@ -283,14 +362,65 @@ After the search, signals are filtered by reliability:
 
 Thresholds are calibrated per-model, never assumed:
 
-- **Entropy threshold:** computed using the midpoint formula
-  `(passed_mean + failed_mean) / 2`. This places the threshold between
-  the correct and incorrect distributions.
-- **Direction:** learned from the data. If failed outputs have higher
-  entropy than correct outputs, direction is `higher_means_bad`. If
-  correct outputs have higher entropy, direction is `higher_means_good`.
-  If there's no difference, direction is `none` -- entropy doesn't work
-  for this model.
+- **Entropy threshold:** found by exhaustive search over the midpoints
+  between adjacent observed values, keeping the split with the best
+  balanced accuracy. An earlier version of this document described a
+  `(passed_mean + failed_mean) / 2` midpoint-of-means formula; that is
+  not what the code does and has not been for some time. The search
+  handles skewed and overlapping distributions, where the midpoint of
+  two means can sit outside any useful cut point.
+- **Direction:** learned from the data, and reported only if it survives
+  the significance gate above. Canonical values are **`high=bad`** (high
+  values predict failure) and **`high=good`** (high values predict
+  correctness), or `none`.
+
+  > **Vocabulary note.** Older code and older versions of this document
+  > used `higher_means_bad` / `higher_means_good`. Both spellings appear
+  > in profiles written at different times. Everything that compares a
+  > direction must go through `normalize_direction()` in
+  > `_calibrate_pipeline.py`. This is not pedantry: the compute-savings
+  > estimator in `export_playbook.py` compared against the old spelling
+  > only, so it silently reported zero savings for every model ever
+  > calibrated until 2026-09-04.
+
+- **Operating point:** a direction and a threshold are not yet a rule.
+  The same signal is cut differently depending on the job -- see
+  "Choosing an operating point" below.
+### Choosing an operating point
+
+A direction and a threshold describe a *curve*, not a decision. The same
+signal is cut in different places depending on what you want from it, and the
+pipeline reports each cut with what it costs:
+
+| job | rule | judged by |
+|---|---|---|
+| **catch wrong** | regenerate when the signal is on the bad side | failures caught, correct work wrongly discarded |
+| **trust right** | ship without testing when the signal is on the good side | how much output it covers, how pure that zone is |
+| **both** | two ordered cut points with a band between | all of the above, plus how much still needs testing |
+
+These are one fit read at different points, not three findings. The two-sided
+rule is fitted **jointly** so its cut points are ordered by construction —
+fitting the two sides independently produces overlapping zones, where a value
+is simultaneously "ship untested" and "regenerate".
+
+### What a signal is worth depends on when it is readable
+
+This matters more than effect size for anything compute-related.
+
+- `first10_max`, `phi_first10_mean`, `early_slope` and the other early-window
+  statistics are computable **after ten tokens**. A bail rule on one of these
+  aborts a doomed generation before most of its tokens are spent.
+- `q_argmax`, `osc_rate`, `tail_entropy` and every whole-trajectory statistic
+  are only available once the generation is **finished and already paid for**.
+  A rule on one of these can save you running the tests. It cannot save you
+  the generation.
+
+So a weaker signal readable at token 10 is often worth more than a stronger
+one that arrives at the end. `signal_availability()` tags each statistic, and
+the savings estimate prices them differently. Savings are computed from the
+run's own measured generation lengths and failure rate — not from a fixed
+assumed fraction.
+
 - **Intervention order:** learned via greedy set cover. The intervention
   that covers the most new failures goes first, then the one that covers
   the most remaining, etc.

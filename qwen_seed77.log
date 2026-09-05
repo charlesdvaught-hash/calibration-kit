@@ -1,0 +1,345 @@
+
+======================================================================
+CALIBRATING: qwen3-4b-instruct
+File: Qwen_Qwen3-4B-Instruct-2507-Q5_K_L.gguf
+  Sampling settings actually in use this run:
+    min_p            = 0.0      [registry (card-verified)]
+    presence_penalty = 0.0      [registry (card-verified)]
+    repeat_penalty   = 1.0      [registry (card-verified)]
+    temp             = 0.7      [registry (card-verified)]
+    top_k            = 20       [registry (card-verified)]
+    top_p            = 0.8      [registry (card-verified)]
+    thinking         = False    [registry (card-verified)]
+======================================================================
+
+  Loading model...
+  Loaded in 1.7s
+  [qwen3-4b-instruct] Blacklist: 3296 structural tokens (2.2% of vocab) in 0.3s
+  [qwen3-4b-instruct] Struggle base: 0.8109  Spike threshold: 1.0305  Plateau threshold: 0.1  Entropy direction: none (calibrated in 2.3s)
+    trivial max_ent=0.0001 correct=True func=add: Write a Python function called `add(a, b)` that re
+    trivial max_ent=0.0000 correct=True func=is_even: Write a Python function called `is_even(n)` that r
+    trivial max_ent=0.0001 correct=True func=square: Write a Python function called `square(x)` that re
+    medium  max_ent=0.6870 correct=True func=count_by_key: Write a Python function called `count_by_key(items
+    medium  max_ent=0.6503 correct=True func=merge_sorted: Write a Python function called `merge_sorted(a, b)
+
+======================================================================
+PHASE 1: PROBE (10 repeats x 18 tasks)
+======================================================================
+  Probe: filter (assembly) r0... 3/4  max_ent=0.830  spike_q=1  err=logic  [1/180]
+  Probe: filter (assembly) r1... 3/4  max_ent=0.832  spike_q=1  err=logic  [2/180]
+  Probe: filter (assembly) r2... 3/4  max_ent=0.689  spike_q=1  err=logic  [3/180]  eta~6m17s
+  Probe: filter (assembly) r3... 3/4  max_ent=0.838  spike_q=1  err=logic  [4/180]  eta~6m15s
+  Probe: filter (assembly) r4... 3/4  max_ent=0.862  spike_q=1  err=logic  [5/180]  eta~6m32s
+  Probe: filter (assembly) r5... 3/4  max_ent=0.766  spike_q=3  err=logic  [6/180]  eta~6m26s
+  Probe: filter (assembly) r6... 3/4  max_ent=0.903  spike_q=2  err=logic  [7/180]  eta~6m35s
+  Probe: filter (assembly) r7... 3/4  max_ent=0.920  spike_q=3  err=logic  [8/180]  eta~6m30s
+  Probe: filter (assembly) r8... 3/4  max_ent=0.689  spike_q=1  err=logic  [9/180]  eta~6m25s
+  Probe: filter (assembly) r9... 3/4  max_ent=0.689  spike_q=1  err=logic  [10/180]  eta~6m20s
+  Probe: report (assembly) r0... OK  max_ent=1.185  spike_q=0  err=logic  [11/180]  eta~6m20s
+  Probe: report (assembly) r1... OK  max_ent=1.516  spike_q=2  err=logic  [12/180]  eta~6m18s
+  Probe: report (assembly) r2... 1/3  max_ent=1.516  spike_q=2  err=assertion  [13/180]  eta~6m18s
+  Probe: report (assembly) r3... 1/3  max_ent=1.516  spike_q=2  err=assertion  [14/180]  eta~6m16s
+  Probe: report (assembly) r4... OK  max_ent=1.119  spike_q=0  err=logic  [15/180]  eta~6m14s
+  Probe: report (assembly) r5... OK  max_ent=1.119  spike_q=0  err=logic  [16/180]  eta~6m12s
+  Probe: report (assembly) r6... 1/3  max_ent=1.574  spike_q=2  err=assertion  [17/180]  eta~6m11s
+  Probe: report (assembly) r7... OK  max_ent=1.574  spike_q=2  err=logic  [18/180]  eta~6m09s
+  Probe: report (assembly) r8... 2/3  max_ent=1.651  spike_q=2  err=logic  [19/180]  eta~6m09s
+  Probe: report (assembly) r9... OK  max_ent=1.119  spike_q=0  err=logic  [20/180]  eta~6m06s
+  Probe: cache (assembly) r0... OK  max_ent=0.690  spike_q=0  err=logic  [21/180]  eta~6m07s
+  Probe: cache (assembly) r1... OK  max_ent=1.387  spike_q=0  err=logic  [22/180]  eta~6m10s
+  Probe: cache (assembly) r2... 0/3  max_ent=0.742  spike_q=3  err=logic  [23/180]  eta~6m08s
+  Probe: cache (assembly) r3... OK  max_ent=0.693  spike_q=0  err=logic  [24/180]  eta~6m09s
+  Probe: cache (assembly) r4... OK  max_ent=0.686  spike_q=0  err=logic  [25/180]  eta~6m05s
+  Probe: cache (assembly) r5... OK  max_ent=0.693  spike_q=0  err=logic  [26/180]  eta~6m05s
+  Probe: cache (assembly) r6... OK  max_ent=0.686  spike_q=0  err=logic  [27/180]  eta~6m01s
+  Probe: cache (assembly) r7... OK  max_ent=0.693  spike_q=0  err=logic  [28/180]  eta~6m01s
+  Probe: cache (assembly) r8... OK  max_ent=0.686  spike_q=0  err=logic  [29/180]  eta~6m02s
+  Probe: cache (assembly) r9... OK  max_ent=0.686  spike_q=0  err=logic  [30/180]  eta~6m02s
+  Probe: validator (assembly) r0... 2/3  max_ent=0.796  spike_q=0  err=logic  [31/180]  eta~5m58s
+  Probe: validator (assembly) r1... 2/3  max_ent=0.800  spike_q=0  err=logic  [32/180]  eta~5m54s
+  Probe: validator (assembly) r2... 2/3  max_ent=0.968  spike_q=2  err=logic  [33/180]  eta~5m49s
+  Probe: validator (assembly) r3... 2/3  max_ent=1.118  spike_q=3  err=logic  [34/180]  eta~5m45s
+  Probe: validator (assembly) r4... 2/3  max_ent=0.837  spike_q=2  err=logic  [35/180]  eta~5m42s
+  Probe: validator (assembly) r5... 2/3  max_ent=0.837  spike_q=2  err=logic  [36/180]  eta~5m39s
+  Probe: validator (assembly) r6... 2/3  max_ent=0.902  spike_q=2  err=logic  [37/180]  eta~5m36s
+  Probe: validator (assembly) r7... 2/3  max_ent=0.968  spike_q=2  err=logic  [38/180]  eta~5m33s
+  Probe: validator (assembly) r8... 2/3  max_ent=1.117  spike_q=2  err=logic  [39/180]  eta~5m29s
+  Probe: validator (assembly) r9... 2/3  max_ent=0.837  spike_q=2  err=logic  [40/180]  eta~5m26s
+  Probe: pipeline (assembly) r0... OK  max_ent=0.734  spike_q=0  err=logic  [41/180]  eta~5m19s
+  Probe: pipeline (assembly) r1... OK  max_ent=0.691  spike_q=2  err=logic  [42/180]  eta~5m10s
+  Probe: pipeline (assembly) r2... OK  max_ent=0.688  spike_q=2  err=logic  [43/180]  eta~5m06s
+  Probe: pipeline (assembly) r3... OK  max_ent=0.688  spike_q=2  err=logic  [44/180]  eta~4m59s
+  Probe: pipeline (assembly) r4... OK  max_ent=0.801  spike_q=0  err=logic  [45/180]  eta~4m52s
+  Probe: pipeline (assembly) r5... OK  max_ent=0.691  spike_q=3  err=logic  [46/180]  eta~4m45s
+  Probe: pipeline (assembly) r6... OK  max_ent=0.652  spike_q=0  err=logic  [47/180]  eta~4m38s
+  Probe: pipeline (assembly) r7... OK  max_ent=0.691  spike_q=3  err=logic  [48/180]  eta~4m32s
+  Probe: pipeline (assembly) r8... OK  max_ent=0.688  spike_q=2  err=logic  [49/180]  eta~4m25s
+  Probe: pipeline (assembly) r9... OK  max_ent=0.691  spike_q=2  err=logic  [50/180]  eta~4m19s
+  Probe: merger (assembly) r0... OK  max_ent=1.040  spike_q=0  err=logic  [51/180]  eta~4m14s
+  Probe: merger (assembly) r1... OK  max_ent=1.110  spike_q=0  err=logic  [52/180]  eta~4m10s
+  Probe: merger (assembly) r2... OK  max_ent=1.110  spike_q=0  err=logic  [53/180]  eta~4m06s
+  Probe: merger (assembly) r3... OK  max_ent=1.006  spike_q=0  err=logic  [54/180]  eta~4m02s
+  Probe: merger (assembly) r4... OK  max_ent=1.056  spike_q=0  err=logic  [55/180]  eta~3m57s
+  Probe: merger (assembly) r5... OK  max_ent=1.049  spike_q=0  err=logic  [56/180]  eta~3m51s
+  Probe: merger (assembly) r6... OK  max_ent=1.079  spike_q=0  err=logic  [57/180]  eta~3m46s
+  Probe: merger (assembly) r7... OK  max_ent=1.006  spike_q=0  err=logic  [58/180]  eta~3m41s
+  Probe: merger (assembly) r8... OK  max_ent=1.006  spike_q=0  err=logic  [59/180]  eta~3m35s
+  Probe: merger (assembly) r9... OK  max_ent=1.016  spike_q=0  err=logic  [60/180]  eta~3m30s
+  Probe: counter (assembly) r0... OK  max_ent=1.254  spike_q=2  err=logic  [61/180]  eta~3m33s
+  Probe: counter (assembly) r1... OK  max_ent=1.134  spike_q=2  err=logic  [62/180]  eta~3m35s
+  Probe: counter (assembly) r2... OK  max_ent=1.467  spike_q=2  err=logic  [63/180]  eta~3m38s
+  Probe: counter (assembly) r3... OK  max_ent=1.301  spike_q=3  err=logic  [64/180]  eta~3m41s
+  Probe: counter (assembly) r4... OK  max_ent=1.218  spike_q=2  err=logic  [65/180]  eta~3m44s
+  Probe: counter (assembly) r5... OK  max_ent=1.443  spike_q=2  err=logic  [66/180]  eta~3m48s
+  Probe: counter (assembly) r6... OK  max_ent=1.297  spike_q=2  err=logic  [67/180]  eta~3m52s
+  Probe: counter (assembly) r7... OK  max_ent=1.123  spike_q=2  err=logic  [68/180]  eta~3m55s
+  Probe: counter (assembly) r8... OK  max_ent=1.328  spike_q=3  err=logic  [69/180]  eta~3m58s
+  Probe: counter (assembly) r9... OK  max_ent=1.322  spike_q=3  err=logic  [70/180]  eta~4m01s
+  Probe: scheduler (assembly) r0... OK  max_ent=1.463  spike_q=3  err=logic  [71/180]  eta~4m07s
+  Probe: scheduler (assembly) r1... OK  max_ent=0.781  spike_q=2  err=logic  [72/180]  eta~4m08s
+  Probe: scheduler (assembly) r2... OK  max_ent=2.573  spike_q=2  err=logic  [73/180]  eta~4m45s
+  Probe: scheduler (assembly) r3... 0/1  max_ent=2.653  spike_q=1  err=syntax  [74/180]  eta~5m29s
+  Probe: scheduler (assembly) r4... OK  max_ent=2.747  spike_q=2  err=logic  [75/180]  eta~5m59s
+  Probe: scheduler (assembly) r5... OK  max_ent=0.822  spike_q=2  err=logic  [76/180]  eta~6m00s
+  Probe: scheduler (assembly) r6... OK  max_ent=1.850  spike_q=2  err=logic  [77/180]  eta~6m04s
+  Probe: scheduler (assembly) r7... OK  max_ent=2.515  spike_q=1  err=logic  [78/180]  eta~6m41s
+  Probe: scheduler (assembly) r8... OK  max_ent=2.685  spike_q=2  err=logic  [79/180]  eta~6m48s
+  Probe: scheduler (assembly) r9... OK  max_ent=2.133  spike_q=1  err=logic  [80/180]  eta~7m03s
+  Probe: converter (assembly) r0... OK  max_ent=0.700  spike_q=3  err=logic  [81/180]  eta~6m54s
+  Probe: converter (assembly) r1... OK  max_ent=1.267  spike_q=3  err=logic  [82/180]  eta~6m47s
+  Probe: converter (assembly) r2... OK  max_ent=0.692  spike_q=3  err=logic  [83/180]  eta~6m37s
+  Probe: converter (assembly) r3... OK  max_ent=1.209  spike_q=3  err=logic  [84/180]  eta~6m29s
+  Probe: converter (assembly) r4... OK  max_ent=0.692  spike_q=3  err=logic  [85/180]  eta~6m21s
+  Probe: converter (assembly) r5... OK  max_ent=1.290  spike_q=3  err=logic  [86/180]  eta~6m13s
+  Probe: converter (assembly) r6... OK  max_ent=0.692  spike_q=3  err=logic  [87/180]  eta~6m03s
+  Probe: converter (assembly) r7... OK  max_ent=1.333  spike_q=3  err=logic  [88/180]  eta~5m58s
+  Probe: converter (assembly) r8... OK  max_ent=0.695  spike_q=3  err=logic  [89/180]  eta~5m49s
+  Probe: converter (assembly) r9... OK  max_ent=1.209  spike_q=3  err=logic  [90/180]  eta~5m41s
+  Probe: indexer (assembly) r0... OK  max_ent=0.765  spike_q=2  err=logic  [91/180]  eta~5m31s
+  Probe: indexer (assembly) r1... OK  max_ent=0.891  spike_q=0  err=logic  [92/180]  eta~5m23s
+  Probe: indexer (assembly) r2... OK  max_ent=0.691  spike_q=0  err=logic  [93/180]  eta~4m47s
+  Probe: indexer (assembly) r3... OK  max_ent=0.891  spike_q=0  err=logic  [94/180]  eta~4m05s
+  Probe: indexer (assembly) r4... OK  max_ent=1.684  spike_q=2  err=logic  [95/180]  eta~3m35s
+  Probe: indexer (assembly) r5... OK  max_ent=0.836  spike_q=0  err=logic  [96/180]  eta~3m29s
+  Probe: indexer (assembly) r6... OK  max_ent=0.936  spike_q=1  err=logic  [97/180]  eta~3m20s
+  Probe: indexer (assembly) r7... OK  max_ent=0.863  spike_q=0  err=logic  [98/180]  eta~2m44s
+  Probe: indexer (assembly) r8... OK  max_ent=0.955  spike_q=2  err=logic  [99/180]  eta~2m33s
+  Probe: indexer (assembly) r9... OK  max_ent=0.863  spike_q=0  err=logic  [100/180]  eta~2m15s
+  Probe: fix_offbyone (assembly) r0... OK  max_ent=2.123  spike_q=2  err=logic  [101/180]  eta~2m15s
+  Probe: fix_offbyone (assembly) r1... OK  max_ent=0.773  spike_q=1  err=logic  [102/180]  eta~2m07s
+  Probe: fix_offbyone (assembly) r2... OK  max_ent=2.149  spike_q=3  err=logic  [103/180]  eta~2m05s
+  Probe: fix_offbyone (assembly) r3... OK  max_ent=2.174  spike_q=1  err=logic  [104/180]  eta~2m02s
+  Probe: fix_offbyone (assembly) r4... OK  max_ent=0.773  spike_q=1  err=logic  [105/180]  eta~1m56s
+  Probe: fix_offbyone (assembly) r5... OK  max_ent=1.763  spike_q=3  err=logic  [106/180]  eta~1m53s
+  Probe: fix_offbyone (assembly) r6... OK  max_ent=1.656  spike_q=1  err=logic  [107/180]  eta~1m51s
+  Probe: fix_offbyone (assembly) r7... OK  max_ent=1.738  spike_q=2  err=logic  [108/180]  eta~1m48s
+  Probe: fix_offbyone (assembly) r8... OK  max_ent=2.253  spike_q=1  err=logic  [109/180]  eta~1m45s
+  Probe: fix_offbyone (assembly) r9... OK  max_ent=0.773  spike_q=1  err=logic  [110/180]  eta~1m39s
+  Probe: add_errorhandling (assembly) r0... OK  max_ent=0.685  spike_q=3  err=logic  [111/180]  eta~1m37s
+  Probe: add_errorhandling (assembly) r1... OK  max_ent=0.693  spike_q=2  err=logic  [112/180]  eta~1m36s
+  Probe: add_errorhandling (assembly) r2... OK  max_ent=0.532  spike_q=0  err=logic  [113/180]  eta~1m33s
+  Probe: add_errorhandling (assembly) r3... OK  max_ent=0.693  spike_q=2  err=logic  [114/180]  eta~1m32s
+  Probe: add_errorhandling (assembly) r4... OK  max_ent=0.693  spike_q=2  err=logic  [115/180]  eta~1m29s
+  Probe: add_errorhandling (assembly) r5... OK  max_ent=0.688  spike_q=3  err=logic  [116/180]  eta~1m28s
+  Probe: add_errorhandling (assembly) r6... OK  max_ent=0.688  spike_q=3  err=logic  [117/180]  eta~1m27s
+  Probe: add_errorhandling (assembly) r7... OK  max_ent=0.688  spike_q=3  err=logic  [118/180]  eta~1m26s
+  Probe: add_errorhandling (assembly) r8... OK  max_ent=0.688  spike_q=3  err=logic  [119/180]  eta~1m25s
+  Probe: add_errorhandling (assembly) r9... OK  max_ent=0.688  spike_q=3  err=logic  [120/180]  eta~1m24s
+  Probe: refactor_rename (assembly) r0... OK  max_ent=1.061  spike_q=0  err=logic  [121/180]  eta~1m18s
+  Probe: refactor_rename (assembly) r1... OK  max_ent=1.233  spike_q=0  err=logic  [122/180]  eta~1m18s
+  Probe: refactor_rename (assembly) r2... OK  max_ent=1.074  spike_q=0  err=logic  [123/180]  eta~1m14s
+  Probe: refactor_rename (assembly) r3... OK  max_ent=1.243  spike_q=0  err=logic  [124/180]  eta~1m14s
+  Probe: refactor_rename (assembly) r4... OK  max_ent=1.074  spike_q=0  err=logic  [125/180]  eta~1m13s
+  Probe: refactor_rename (assembly) r5... OK  max_ent=1.243  spike_q=0  err=logic  [126/180]  eta~1m09s
+  Probe: refactor_rename (assembly) r6... OK  max_ent=1.243  spike_q=0  err=logic  [127/180]  eta~1m06s
+  Probe: refactor_rename (assembly) r7... OK  max_ent=1.243  spike_q=0  err=logic  [128/180]  eta~1m02s
+  Probe: refactor_rename (assembly) r8... OK  max_ent=1.243  spike_q=0  err=logic  [129/180]  eta~59s
+  Probe: refactor_rename (assembly) r9... OK  max_ent=1.233  spike_q=0  err=logic  [130/180]  eta~59s
+  Probe: api_client (assembly) r0... OK  max_ent=2.461  spike_q=2  err=logic  [131/180]  eta~1m01s
+  Probe: api_client (assembly) r1... OK  max_ent=0.815  spike_q=1  err=logic  [132/180]  eta~1m01s
+  Probe: api_client (assembly) r2... OK  max_ent=1.024  spike_q=1  err=logic  [133/180]  eta~1m03s
+  Probe: api_client (assembly) r3... OK  max_ent=1.053  spike_q=1  err=logic  [134/180]  eta~1m04s
+  Probe: api_client (assembly) r4... OK  max_ent=1.348  spike_q=2  err=logic  [135/180]  eta~1m06s
+  Probe: api_client (assembly) r5... OK  max_ent=1.053  spike_q=1  err=logic  [136/180]  eta~1m06s
+  Probe: api_client (assembly) r6... OK  max_ent=1.053  spike_q=1  err=logic  [137/180]  eta~1m06s
+  Probe: api_client (assembly) r7... OK  max_ent=1.326  spike_q=3  err=logic  [138/180]  eta~1m07s
+  Probe: api_client (assembly) r8... OK  max_ent=0.952  spike_q=1  err=logic  [139/180]  eta~1m06s
+  Probe: api_client (assembly) r9... OK  max_ent=2.120  spike_q=2  err=logic  [140/180]  eta~1m08s
+  Probe: rle_decode (function) r0... OK  max_ent=1.156  spike_q=3  err=logic  [141/180]  eta~1m07s
+  Probe: rle_decode (function) r1... OK  max_ent=1.042  spike_q=2  err=logic  [142/180]  eta~1m07s
+  Probe: rle_decode (function) r2... OK  max_ent=1.278  spike_q=2  err=logic  [143/180]  eta~1m06s
+  Probe: rle_decode (function) r3... OK  max_ent=1.305  spike_q=2  err=logic  [144/180]  eta~1m04s
+  Probe: rle_decode (function) r4... OK  max_ent=1.116  spike_q=2  err=logic  [145/180]  eta~1m03s
+  Probe: rle_decode (function) r5... OK  max_ent=1.386  spike_q=2  err=logic  [146/180]  eta~1m03s
+  Probe: rle_decode (function) r6... OK  max_ent=1.278  spike_q=2  err=logic  [147/180]  eta~1m02s
+  Probe: rle_decode (function) r7... OK  max_ent=1.857  spike_q=2  err=logic  [148/180]  eta~1m01s
+  Probe: rle_decode (function) r8... OK  max_ent=0.868  spike_q=2  err=logic  [149/180]  eta~1m00s
+  Probe: rle_decode (function) r9... OK  max_ent=1.278  spike_q=2  err=logic  [150/180]  eta~59s
+  Probe: missing_ranges (function) r0... 3/5  max_ent=1.358  spike_q=0  err=assertion  [151/180]  eta~54s
+  Probe: missing_ranges (function) r1... 3/5  max_ent=0.935  spike_q=1  err=assertion  [152/180]  eta~53s
+  Probe: missing_ranges (function) r2... 3/5  max_ent=1.210  spike_q=0  err=assertion  [153/180]  eta~49s
+  Probe: missing_ranges (function) r3... OK  max_ent=1.210  spike_q=0  err=logic  [154/180]  eta~46s
+  Probe: missing_ranges (function) r4... OK  max_ent=1.210  spike_q=0  err=logic  [155/180]  eta~42s
+  Probe: missing_ranges (function) r5... 3/5  max_ent=1.210  spike_q=0  err=assertion  [156/180]  eta~39s
+  Probe: missing_ranges (function) r6... 2/5  max_ent=2.039  spike_q=2  err=assertion  [157/180]  eta~41s
+  Probe: missing_ranges (function) r7... 3/5  max_ent=1.210  spike_q=0  err=assertion  [158/180]  eta~38s
+  Probe: missing_ranges (function) r8... OK  max_ent=1.210  spike_q=0  err=logic  [159/180]  eta~36s
+  Probe: missing_ranges (function) r9... 3/5  max_ent=1.210  spike_q=0  err=assertion  [160/180]  eta~32s
+  Probe: merge_intervals (function) r0... OK  max_ent=0.764  spike_q=3  err=logic  [161/180]  eta~31s
+  Probe: merge_intervals (function) r1... OK  max_ent=0.833  spike_q=1  err=logic  [162/180]  eta~29s
+  Probe: merge_intervals (function) r2... OK  max_ent=0.835  spike_q=3  err=logic  [163/180]  eta~28s
+  Probe: merge_intervals (function) r3... OK  max_ent=0.833  spike_q=1  err=logic  [164/180]  eta~26s
+  Probe: merge_intervals (function) r4... OK  max_ent=0.833  spike_q=1  err=logic  [165/180]  eta~25s
+  Probe: merge_intervals (function) r5... OK  max_ent=0.833  spike_q=1  err=logic  [166/180]  eta~23s
+  Probe: merge_intervals (function) r6... OK  max_ent=0.835  spike_q=3  err=logic  [167/180]  eta~21s
+  Probe: merge_intervals (function) r7... OK  max_ent=0.833  spike_q=1  err=logic  [168/180]  eta~20s
+  Probe: merge_intervals (function) r8... OK  max_ent=0.833  spike_q=1  err=logic  [169/180]  eta~18s
+  Probe: merge_intervals (function) r9... OK  max_ent=0.833  spike_q=1  err=logic  [170/180]  eta~17s
+  Probe: normalize_path (function) r0... OK  max_ent=1.467  spike_q=3  err=logic  [171/180]  eta~15s
+  Probe: normalize_path (function) r1... OK  max_ent=1.457  spike_q=3  err=logic  [172/180]  eta~13s
+  Probe: normalize_path (function) r2... OK  max_ent=1.529  spike_q=3  err=logic  [173/180]  eta~11s
+  Probe: normalize_path (function) r3... OK  max_ent=1.529  spike_q=3  err=logic  [174/180]  eta~9s
+  Probe: normalize_path (function) r4... OK  max_ent=1.521  spike_q=3  err=logic  [175/180]  eta~8s
+  Probe: normalize_path (function) r5... OK  max_ent=1.532  spike_q=1  err=logic  [176/180]  eta~6s
+  Probe: normalize_path (function) r6... OK  max_ent=1.555  spike_q=3  err=logic  [177/180]  eta~4s
+  Probe: normalize_path (function) r7... OK  max_ent=1.172  spike_q=0  err=logic  [178/180]  eta~2s
+  Probe: normalize_path (function) r8... OK  max_ent=1.172  spike_q=0  err=logic  [179/180]  eta~1s
+  Probe: normalize_path (function) r9... OK  max_ent=1.180  spike_q=3  err=logic  [180/180]
+
+  Probe complete: 147/180 passed, 33 failures to sweep
+
+======================================================================
+PHASE 2: SKIPPED (--probe-only)
+======================================================================
+  The signal question is answered entirely by Phase 1. Skipping the repair sweep answers it in a fraction of the time -- useful when re-running only to bring a model onto the current feature set. The resulting profile has no repair order or error-type routing, and says so.
+
+======================================================================
+PHASE 3: ANALYSIS
+======================================================================
+
+======================================================================
+PHASE 4: RECOMMENDATION
+======================================================================
+Calibration Report: qwen3-4b-instruct
+======================================================================
+Date: 2026-09-04 14:54
+Probe runs: 180  Failures: 33  Intervention runs: 0
+
+ENTROPY DIRECTION
+----------------------------------------
+  Direction: none
+  Basis: difference is not distinguishable from chance (permutation p=0.558, needs p<0.05)
+  (Unfiltered sign of the difference was high=good — reported here for transparency only. It did not survive testing and must not be used as a finding.)
+  Separation: 0.046
+  Permutation p: 0.5577
+  Statistical power: underpowered
+    This run could only reliably detect an effect of d>=0.54; the
+    effect it saw was d=+0.12. That means this run cannot tell 'no
+    entropy signal' apart from 'too few failures to see one'.
+    Confirming an effect this small would take --repeats 215, which is
+    not a practical run. Treat entropy as unusable for this model:
+    even if the effect is real, it is too small to route decisions on.
+  OK mean max_entropy: 1.1442
+  Fail mean max_entropy: 1.0916
+  Samples: 147 ok, 33 fail
+
+HELD-OUT VALIDATION
+----------------------------------------
+  Split: 126 train (23 failures) / 54 test (10 failures)
+  Selected on train: q_argmax (high=good), threshold 0.5
+  Balanced accuracy: train 0.631 -> test 0.707  (chance 0.5)
+  Verdict: held up on data it never saw
+
+SIGNAL SCAN (all candidates, corrected)
+----------------------------------------
+  43 signals tested, Benjamini-Hochberg FDR, alpha=0.05
+  signal                         d        p    p_adj  usable
+  first10_max               +0.784   0.0000   0.0000  YES
+  q_argmax                  +0.821   0.0000   0.0000  YES
+  first10_std               +0.707   0.0002   0.0029  YES
+  q1_over_mean              -0.630   0.0010   0.0108  YES
+  phi_first10_mean          -0.594   0.0020   0.0172  YES
+  q4_over_mean              +0.477   0.0136   0.0975  
+  q_monotone_down           -0.467   0.0203   0.1118  
+  q_slope                   +0.445   0.0208   0.1118  
+  path_ratio                +0.434   0.0246   0.1175  
+  trend_rho                 +0.385   0.0488   0.2098  
+  q_early_drop              -0.357   0.0565   0.2204  
+  osc_rate                  +0.358   0.0615   0.2204  
+  mono_down_frac            -0.333   0.0899   0.2974  
+  head_entropy              -0.304   0.1140   0.3241  
+  q1                        -0.304   0.1140   0.3241  
+  first10_mean              +0.298   0.1206   0.3241  
+  early_slope               +0.251   0.1920   0.4128  
+  q_curvature               -0.248   0.1920   0.4128  
+  n_semantic                -0.245   0.1977   0.4128  
+  n_tokens                  -0.245   0.1977   0.4128  
+  spike_token_idx           -0.245   0.2016   0.4128  
+  late_vs_early_half        +0.235   0.2243   0.4384  
+  plateau_start_quartile    +0.241   0.2363   0.4418  
+  total_variation           +0.217   0.2649   0.4706  
+  q4                        +0.208   0.2870   0.4706  
+  tail_entropy              +0.208   0.2875   0.4706  
+  q2                        +0.205   0.2955   0.4706  
+  margin_mean               -0.166   0.3955   0.5913  
+  q3                        +0.162   0.4088   0.5913  
+  first3_mean               -0.152   0.4325   0.5913  
+  phi_mean                  -0.154   0.4360   0.5913  
+  mean_entropy              +0.148   0.4591   0.5913  
+  spike_height              +0.141   0.4615   0.5913  
+  n_spikes                  -0.145   0.4675   0.5913  
+  max_entropy               +0.116   0.5577   0.6852  
+  first_token_entropy       -0.087   0.6492   0.7510  
+  osc_sign_changes          +0.086   0.6666   0.7510  
+  spike_relative_pos        -0.080   0.6783   0.7510  
+  q_range                   +0.082   0.6822   0.7510  
+  early_vs_rest             +0.077   0.6986   0.7510  
+  first_to_max_ratio        -0.043   0.8260   0.8574  
+  first5_mean               -0.040   0.8375   0.8574  
+  spike_quartile            +0.010   1.0000   1.0000  
+  --> Usable signal: q_argmax (high=good, d=+0.821, p_adj=0.0)
+
+SPIKE LOCATION
+----------------------------------------
+  OK spike quartiles: [0, 2, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 0, 3, 0, 3, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 3, 2, 2, 2, 2, 3, 3, 3, 2, 2, 2, 2, 2, 1, 2, 1, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 0, 0, 0, 2, 0, 1, 0, 2, 0, 2, 1, 3, 1, 1, 3, 1, 2, 1, 1, 3, 2, 0, 2, 2, 3, 3, 3, 3, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 1, 1, 1, 2, 1, 1, 3, 1, 2, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 0, 0, 0, 3, 1, 3, 1, 1, 1, 3, 1, 1, 1, 3, 3, 3, 3, 3, 1, 3, 0, 0, 3]
+  Fail spike quartiles: [1, 1, 1, 1, 1, 3, 2, 3, 1, 1, 2, 2, 2, 2, 3, 0, 0, 2, 3, 2, 2, 2, 2, 2, 2, 1, 0, 1, 0, 0, 2, 0, 0]
+  OK mean spike pos: 0.502
+  Fail mean spike pos: 0.524
+  Location difference: 0.022 (small)
+
+SPIKE THRESHOLD (CALIBRATED)
+----------------------------------------
+  Threshold: 0.5
+  Balanced accuracy: 0.629  (chance = 0.5)
+  For reference, always guessing 'pass' scores 0.817 raw — a different metric, shown so the number above isn't read as beating it.
+  Direction: high=good
+
+COVERAGE MATRIX
+----------------------------------------
+  Total failures: 0
+  Total recoverable: 0
+  Intervention            Recovered   Unique
+
+PER-ERROR-TYPE EFFECTIVENESS
+----------------------------------------
+
+RECOMMENDED INTERVENTION ORDER (greedy set cover)
+----------------------------------------
+
+RECOMMENDED COMBO
+----------------------------------------
+  Creation (initial gen):
+    - Use calibrated spike_threshold=0.5 (none)
+    - Entropy is NOT a useful signal for this model; skip spike detection
+  Coding (main approach):
+    - Initial gen with interface block (condition B)
+    - On failure: test_retry (feed failures back)
+  Deconstruction:
+    - Decompose did NOT recover any failures for this model
+    - Skip decomposition for this model
+  Repair (escalation order):
+
+
+  Profile saved: C:\Users\charl\OneDrive\Documents\SwarmChat-refactor-backend-orchestrator-models-5635004110595603637\SwarmChat-refactor-backend-orchestrator-models-5635004110595603637\benchmarks\calibration-kit\_calibration_qwen3-4b-instruct_probe.json
+  Report saved: C:\Users\charl\OneDrive\Documents\SwarmChat-refactor-backend-orchestrator-models-5635004110595603637\SwarmChat-refactor-backend-orchestrator-models-5635004110595603637\benchmarks\calibration-kit\_calibration_qwen3-4b-instruct_probe_report.txt
+  Raw data saved: C:\Users\charl\OneDrive\Documents\SwarmChat-refactor-backend-orchestrator-models-5635004110595603637\SwarmChat-refactor-backend-orchestrator-models-5635004110595603637\benchmarks\calibration-kit\_calibration_qwen3-4b-instruct_probe_raw.jsonl
