@@ -1,0 +1,422 @@
+# Changelog
+
+## 2026.09.05 — the task bank goes from 18 to 60, and every answer in it is verified
+
+The task count was the ceiling on every statistic the kit produces. At
+temperature 0 a model is deterministic, so one task yields exactly one
+independent observation and `--repeats` only makes byte-identical copies of
+it — which is what made the granite run pseudo-replicated. 18 tasks at a
+~20% failure rate is about 4 failures, below the 8-per-outcome floor the
+rule fitter needs.
+
+- **42 new single-function tasks**, in a new `_task_bank.py`. The bank is now
+  60 tasks: 46 single-function and 14 multi-file wiring. At ~20% that is
+  12–16 failures per run, enough for the cross-validated fitting the report
+  already does honestly but had too little data to do well.
+- **Every expected value is verified.** Each task ships a reference
+  implementation, and `python _task_bank.py` runs every reference against
+  its own tests. A wrong expected value would be scored as a model failure
+  and would corrupt every downstream statistic invisibly; this is what rules
+  that out. Writing the bank caught one such error before it shipped.
+- **A pre-run warning** when `temp=0` and `--repeats > 1`, so the wasted GPU
+  time is flagged before it is spent rather than diagnosed afterwards. Now
+  that a run is 60 tasks instead of 18, `--repeats 2` at temp 0 costs hours
+  and buys nothing.
+- Adding tasks changes the checkpoint signature, so old checkpoints will not
+  resume into the new bank. That is deliberate — two banks must never be
+  mixed inside one run.
+- **`METHODOLOGY.md` no longer advertises task suites that do not exist.**
+  It listed a "Core 12-task", a "Hard 10-task" and a "SWE-bench Lite (6)"
+  suite with astropy and django instances. None of them are in the code, and
+  there is no suite selection: every run uses the whole bank. The section now
+  describes what actually runs, and why the count is the number that matters.
+
+**Existing results are not comparable to new ones.** Every published profile
+was measured on the 18-task bank. A run on the 60-task bank is a different
+measurement, not a longer version of the same one.
+
+## 2026.09.05 — the storefront no longer needs a server, and the report says what a rule costs
+
+**Storefront.** The kit is sold through Polar at **$29**, one time. Polar is
+the merchant of record and its GitHub Repository Access benefit issues the
+collaborator invite at checkout, so the purchase→access path has no code in
+it at all. This retires three things that were never finished: the AgentMart
+integration, `register.py`, and the undeployed Cloudflare Worker. Lemon
+Squeezy was the intended replacement and was dropped — it has no GitHub
+integration, so the invite would still have required that Worker, and its own
+team has said publicly they are steering users toward Stripe Managed
+Payments.
+
+- `register.py` is **deleted**. There is no registration step; accepting the
+  GitHub invite is the whole of it.
+- `federation.py` no longer validates a license key and no longer POSTs
+  anywhere. It writes the sanitized contribution to
+  `contribution_track_A.json` / `contribution_track_B.json` and tells you to
+  open a pull request or an issue with it. Setting
+  `CALIBRATION_KIT_WEBHOOK_URL` opts into a POST as well; unset — the
+  default — means no network call is made at any point.
+- The license's "our backend rejects payloads without a valid key" clause is
+  gone, because there is no backend to describe.
+- `SUPPORT.md` and `REFUND_POLICY.md` are new: response window, what support
+  covers, and the guarantee.
+
+**The guarantee.** A completed run yields a usable signal, a working repair
+order, or an explicit `none` backed by a power analysis — or the purchase is
+refunded. `none` counts as a delivered result, and `REFUND_POLICY.md` says so
+in plain terms before anyone buys. Promising "a rule or it's free" would have
+contradicted the kit's own central finding, that most models tested do not
+have one.
+
+## 2026.09.05 — a hung generation can no longer stall an unattended sweep
+
+`--gen-timeout SECONDS` sets a wall-clock budget for a single generation.
+The budget is enforced from inside the logits processor, which llama.cpp
+calls once per token, so an over-budget generation is aborted mid-stream
+rather than after it finishes. An aborted generation is scored as a failure
+and the sweep continues.
+
+- Available on `calibrate.py run`, `calibrate.py adaptive`, and the
+  underlying pipelines; also settable with `CALKIT_GEN_TIMEOUT`.
+- Off by default. Unset means the previous behaviour exactly.
+
+## 2026.09.05 — the HTML report now shows where to cut the signal
+
+`recommend_rules` had been wired into the text report only, so the HTML
+report — the one a buyer actually looks at — never showed the operating
+points. It does now, in a new section between the rule and the evidence:
+
+- **Catch wrong**, **trust right**, and **both**, each with its
+  cross-validated numbers and the folds that agreed on the signal.
+- The token economics per 1000 generations, and — new — an explicit note
+  when *no* operating point pays for itself in tokens. On the qwen run it
+  does not, because the winning signal is only readable once a generation is
+  complete; the report now says that instead of leaving a reader to infer it
+  from a negative number.
+- A warning in the signal-combination section when no signal in the shipped
+  combination was picked in more than half the folds, pointing the reader at
+  the single-signal operating points instead. The recall figure there is
+  real; *which* signals produce it is not stable, and the report now
+  distinguishes those two claims.
+
+
+## 2026.09.04 — runs were silently deterministic; re-running was not a second sample
+`load_model()` never passed a seed, so llama.cpp used a fixed default. Repeats
+*within* a run vary normally, but **re-running the same command replayed the
+identical generations** — verified at 180/180 probes bit-identical across two
+runs of qwen3-4b-instruct: same code text, same entropy values, same pass/fail.
+
+Why this mattered more than a missing flag: anyone re-running to check whether
+their signal was stable would get a perfect match and conclude it was rock
+solid, having actually just re-read the same data. Replication was impossible
+and nothing said so.
+
+- `--seed` is now a first-class flag on `calibrate.py run`, defaulting to a
+  fixed value so published results stay reproducible.
+- The seed is recorded in the profile and included in the checkpoint
+  signature, so two seeds can never share a checkpoint or be mixed.
+- The flag's help and the README state plainly that the same seed replays the
+  same generations, and that changing it is how you draw a second sample.
+- With `--probe-only`, an independent second sample now costs minutes.
+
+## 2026.09.04 — the architect is optional, and worth about 3%
+Measured across the two runs that used one:
+
+| model | recoverable, all 7 | recoverable, coder-only 3 | needs architect |
+|---|---|---|---|
+| qwen3-4b-instruct | 30/33 (91%) | 29/33 (88%) | 1 failure (3%) |
+| granite-4.1-3b | 18/29 (62%) | 17/29 (59%) | 1 failure (3%) |
+
+Single-model mode keeps **97%** and **94%** of all achievable recoveries. The
+three coder-only strategies do nearly all the work; the four architect-driven
+ones uniquely rescued exactly one failure per model. The architect was already
+optional in code — this documents what skipping it actually costs, so nobody
+downloads a second model believing it is required.
+
+## 2026.09.04 — architect preset was mislabeled and its thinking flag missing
+Verified every shipped preset against the model's own Hugging Face card.
+Two of three were already correct; the architect was not.
+
+- **qwen3-4b-instruct — correct.** `Qwen/Qwen3-4B-Instruct-2507`'s
+  `generation_config.json` gives `temperature=0.7, top_k=20, top_p=0.8`,
+  matching what ships exactly. Card is silent on min_p / repeat_penalty /
+  presence_penalty, and neutral values are used rather than invented ones.
+- **granite — correct.** `ibm-granite/granite-4.1-3b` ships no sampling
+  parameters at all in `generation_config.json`, and the card's own usage
+  example calls `model.generate()` with no sampling arguments, i.e. greedy.
+  The shipped `temp=0.0, top_p=1.0, top_k=0` is exactly that.
+- **architect (Qwen3.5-4B) — two errors, both fixed.**
+  1. **The comment did not match the values.** It read "Qwen3.5 instruct
+     reasoning" while the values (`temp=1.0, top_p=0.95, top_k=20,
+     presence_penalty=1.5`) are the card's *thinking-mode general* set. The
+     card's actual instruct-reasoning set is `temp=1.0, top_p=1.0, top_k=40,
+     presence_penalty=2.0` — nothing ever shipped that. The values had a real
+     source; the label pointed at the wrong one.
+  2. **`thinking` was never declared**, so it defaulted to `False`. The card
+     states Qwen3.5 thinks by default, and the preset in use was a
+     thinking-mode preset — so the pipeline was running a thinking model
+     under non-thinking handling: no bumped `max_tokens`, no `<think>` block
+     expectation. This affected every architect-driven intervention
+     (`arch_design`, `arch_trace_short`, `arch_trace_long`, `decompose`) —
+     4 of 7 — in every run that used an architect.
+  Now set to the card's **"Thinking mode for precise coding tasks"** set —
+  `temp=0.6, top_p=0.95, top_k=20, min_p=0.0, presence_penalty=0.0` — with
+  `thinking: True`. Chosen from the card's own menu because the architect's
+  task is writing skeletons, design traces and decompositions for a coder.
+  Note `Qwen/Qwen3.5-4B` ships **no** `generation_config.json`; the four
+  sampling sets come from the README's "Best Practices" section.
+
+**Consequence:** architect-driven intervention results from before this entry
+were produced under a preset/handling mismatch. Coder-only interventions
+(`test_retry`, `temp_retry`, `skeleton_fill`) and every entropy result are
+unaffected — those never touch the architect.
+
+## 2026.09.04 — --probe-only, and probe runs no longer overwrite full profiles
+- `calibrate.py run --probe-only` runs Phase 1 and skips the repair sweep.
+  The entropy/signal analysis needs only Phase 1, so bringing a model onto a
+  newer feature set costs minutes instead of hours. The resulting profile
+  states that it carries no repair guidance rather than reporting "0 failures
+  recoverable".
+- A probe-only run writes to `_calibration_<label>_probe.*`. Writing to the
+  full profile's name would have silently replaced a complete profile — repair
+  order, error-type routing and all — with a partial one, discarding the part
+  of the run that took the most GPU time.
+- The checkpoint signature includes the probe-only flag, so a partial run can
+  never resume into a full one.
+
+## 2026.09.04 — capture the trajectory, not just summaries of it
+The entropy collector discarded the per-token trajectory and kept only
+summary statistics, which is why questions about *where* in a generation the
+model was uncertain could not be answered without re-running the model.
+
+- New at capture: `first_token_entropy`, `first3/5/10_mean`, `first10_max`,
+  `first10_std`, `early_slope` (least-squares over the opening tokens),
+  `early_vs_rest`, `first_to_max_ratio`, and `trajectory_ds` — a 16-point
+  downsample of the whole trajectory, about 0.2KB per generation.
+- Confidence, from the same softmax already being computed: `phi_first`,
+  `phi_first10_mean`, `phi_mean`, `margin_first`, `margin_mean` (top1−top2).
+  Entropy measures spread; these measure commitment.
+- Derived at analysis time, so they apply to older runs too via `reanalyze`:
+  quartile shape (`q_slope`, `q_early_drop`, `q_curvature`, `q_argmax`,
+  `q1_over_mean`, …) and, where a trajectory was recorded, monotonicity and
+  oscillation (`mono_down_frac`, `osc_sign_changes`, `osc_rate`,
+  `path_ratio`, `trend_rho`) and spike structure (`n_spikes`,
+  `spike_height`, `late_vs_early_half`).
+
+**More candidates makes the search worse, not better** — which is why the
+next two entries exist.
+
+## 2026.09.04 — held-out validation, and pre-registration
+- **Held-out split.** The signal is now selected and its threshold fitted on
+  a training subset, then scored on records that played no part in either
+  decision. That number needs no correction for how many candidates were
+  searched, and it is the one to quote. A winner scoring below 0.55 on
+  held-out data is demoted to a lead and no gate ships. Needs ~30+ failures;
+  below that the report says why it could not run.
+- **Pre-registration.** `CALIBRATION_KIT_PREREGISTER="sig1,sig2"` restricts
+  the scan to named signals and records itself in the profile, so a
+  confirming run is a confirmation rather than a second search.
+- Both exist because a 22-candidate scan on one model produced a winner at
+  adjusted p=0.009. See `research/` for that finding and what came of it.
+
+## 2026.09.04 — HTML report: the rule, the evidence, and what shows promise
+- `calibrate.py report --profile <profile.json>` renders a run as a
+  self-contained HTML page — inline CSS and inline SVG, no scripts or fonts
+  fetched, no build step, light and dark. Structure mirrors what a buyer
+  actually needs:
+  - **The rule** — implementable as written, stated only from what the run
+    tested. Whether to gate on entropy, the repair order, per-error-type
+    routing, and when to stop.
+  - **The evidence** — every probe generation plotted by its entropy, correct
+    versus incorrect, with group means. When there is no signal the overlap
+    shows it faster than any p-value.
+  - **Every candidate signal, corrected** — effect size per statistic against
+    a shaded band marking what the run was too small to detect at all.
+  - **What repairs failures** — including the strategies that recovered
+    nothing, which used to disappear from the output entirely.
+  - **What shows promise** — leads with the exact follow-up run that would
+    settle each, explicitly labelled as leads rather than findings.
+- Routing advice is now honest about weak results: a best-strategy recovery
+  rate under 25% reads "expect little, try once, then escalate" instead of
+  "route here first", and an error type nothing recovered says so.
+- Settings table distinguishes a recorded provenance from one that was never
+  saved, rather than printing "unknown" for both.
+
+## 2026.09.04 — export --data could destroy a run's raw records
+- `export_playbook.py --data` is an *output* path (it writes a machine-readable
+  companion). Pointed at a run's `_raw.jsonl` it silently overwrote it — and
+  the raw records are the one artifact a run cannot be recovered from, the
+  thing `reanalyze` depends on. This destroyed the granite run's raw records
+  during this session's own work.
+- The flag is now `--companion` (with `--data` kept as an alias), its help says
+  OUTPUT in capitals, and it **refuses to write** to any path that looks like a
+  raw record file instead of overwriting it.
+- Input flags elsewhere are `--raw` (`reanalyze`, `report`) so an input and an
+  output flag are never one letter apart.
+
+## 2026.09.04 — directional claims are now significance-gated (MAJOR, invalidates prior entropy findings)
+- **The pipeline decided `entropy_direction` from the sign of a difference in
+  means, with no test of any kind.** `fail_mean > ok_mean` became "high=bad",
+  `fail_mean < ok_mean` became "high=good", and "none" was only produced on
+  exact float equality — which never happens. The kit could therefore *never*
+  output "no signal" from this path, despite the README advertising "an entropy
+  signal (or explicit proof none works)".
+- A threshold was then fitted to that direction and shipped, and its balanced
+  accuracy was printed as "Accuracy" with nothing to compare it against.
+- **What this means for every previously published number: the entropy
+  direction, separation and threshold in every profile shipped before this
+  entry were the sign of a noisy mean difference, not findings.**
+- Fixes:
+  - Direction is gated on a two-sided **permutation test** (20,000 resamples,
+    fixed seed, no scipy) AND a minimum separation of 0.08. It fails closed to
+    "none". The ungated sign is still recorded as
+    `raw_direction_before_gating`, labelled as not a finding.
+  - **No threshold is shipped when no direction survives.** The previous
+    behaviour of falling back to a hardcoded `1.5` on insufficient data also
+    went — it handed out an invented number that read as measured.
+  - `balanced_accuracy` is now named as such and reported against chance (0.5),
+    alongside the raw score of always guessing "pass" so an imbalanced sample
+    can't be misread as skill.
+  - **Statistical power is now reported.** "No signal" and "this run was too
+    small to see one" are different answers, and the report says which:
+    observed Cohen's d, the minimum effect the run could detect, and — when
+    underpowered — the `--repeats` value that would reach ~80% power, or a
+    plain statement that no practical run would settle it.
+- Re-analysis of all three shipped profiles under the gate:
+  | model | n_fail | separation | Cohen's d | permutation p | verdict |
+  |---|---|---|---|---|---|
+  | granite | 9 | 0.036 | +0.16 | 0.688 | none (underpowered; not practical to settle) |
+  | qwen3-4b-instruct | 5 | 0.236 | +0.61 | 0.207 | none (underpowered; --repeats 10 would settle it) |
+  | mini-coder-4b | 11 | 0.026 | +0.09 | 0.807 | none (underpowered; not practical to settle) |
+- The default `--repeats 2` yields 5–11 failures per run, enough to detect only
+  d>=1.0 or larger. **The kit's headline claim cannot be evidenced at its own
+  default setting.** The intervention/repair layer is unaffected — recovery
+  rates are direct measurements, not correlational claims.
+
+## 2026.09.04 — reanalyze: recompute analysis without GPU time
+- `calibrate.py reanalyze --raw _calibration_<label>_raw.jsonl` rebuilds the
+  profile and report from a past run's stored generations. When the analysis
+  improves, historical runs are re-derived instead of re-run, so old and new
+  results stay comparable. Provenance (`config`, `config_provenance`,
+  `model_file`) is carried forward from the previous profile.
+
+## 2026.09.04 — sandbox coverage gap closed (affects all prior results)
+- **Three execution paths ran model-generated code with no sandbox at all.**
+  The prelude from `_sandbox.py` was only ever applied by
+  `_test_harness.run_bundle`. It was NOT applied by:
+  - `_arch_skel_hard.test_function_code` — **a live path.** The current
+    pipeline routes all 4 hard function tasks through it. Model code was
+    written to disk and executed via `from <mod> import *` in a subprocess
+    with no restrictions: network, subprocess spawning, and file writes
+    anywhere the user could write were all permitted.
+  - `_multifile_assembly.test_wiring_file`
+  - `_final_combined_test_v2.run_tests`
+- All three now prepend the prelude. `_arch_skel_hard` additionally pins
+  its test subprocess to `cwd=tmpdir`, so the prelude's "writes allowed in
+  cwd" allowance can no longer reach the repo or the user's working
+  directory.
+- `_sandbox.py`: `importlib.import_module` is now blocked alongside
+  `builtins.__import__`. `import_module` does not route through
+  `__import__`, so the module blocklist (ctypes, multiprocessing, signal,
+  pickle, marshal) had a one-line bypass.
+- Verified: correct code still passes; network, subprocess, `os.system`,
+  direct `ctypes` import, `importlib`-laundered `ctypes` import, and
+  writes outside the temp dir are each blocked, and a write to the repo
+  directory now lands in the temp dir instead.
+- **⚠️ This changes what a run measures on the 4 function tasks.** Code
+  that previously passed by writing outside its sandbox now fails there.
+  Every profile generated before this entry — including the two
+  post-heredoc-fix runs (`qwen`, `mini-coder-4b`) — is stale for the
+  function-task portion and should be re-run.
+- The `__subclasses__` escape remains open and remains documented. Threat
+  model is unchanged: accidental damage from model output, not a
+  determined adversary.
+
+## 2026.09.04 — resumable runs, single entry point, config provenance
+- **`_checkpoint.py` (new).** Every completed probe generation and
+  intervention attempt is appended to `_ckpt_<label>.jsonl` and fsynced
+  immediately. An interrupted run resumes on the next identical command
+  instead of starting over. Reuse is gated on an exact run signature —
+  model label, full sampling preset, repeat count, thinking flag,
+  architect, task id list, and pipeline version — so results produced
+  under different settings can never be silently mixed. A signature
+  mismatch sets the old checkpoint aside as `.stale` and starts clean.
+  `--no-resume` forces a clean start. Checkpoints are deleted on
+  successful completion. Torn final writes are tolerated.
+- **`calibrate.py` (new) — single entry point.** `models`, `estimate`,
+  `run`, `adaptive`, `export`, `converge`. Sampling flags are defined once
+  and forwarded, so `run` and `adaptive` can no longer drift apart on what
+  they accept. The underlying scripts still work directly.
+- **`calibrate.py estimate`** loads the model, measures its real
+  tokens/sec on this machine, and prints a wall-clock estimate and range
+  for a full run before you commit hours to it.
+- **Config provenance.** Every sampling value is now tagged with where it
+  came from — card-verified registry, CLI override, or generic default —
+  printed as a table at run start and stored in the profile as
+  `config_provenance`, alongside `pipeline_version` and an
+  `unverified_preset` flag. A published number can always be traced back
+  to the settings that produced it, and a run on unverified defaults says
+  so in its own output file.
+- Progress lines now carry `[done/total]` and a running ETA.
+- `calibrate.py models` lists visible GGUF files and flags which ones have
+  no preset on file.
+
+## 2026.09.04 — scope claim to benchmark-verifiable pass/fail tasks
+- The task bank behind every calibration run is 18 Python code-gen tasks
+  (14 multi-file assembly + 4 hard algorithmic functions), all graded by
+  automated test pass/fail. That's the actual proven domain — not "model
+  correctness" broadly.
+- Added an explicit "Scope" section to README.md and SKILL.md: this kit
+  calibrates benchmark-verifiable pass/fail tasks (code with automated
+  tests). Entropy signal and intervention ranks are not tested on
+  open-ended/subjective output and are not assumed to transfer there.
+- Reasoning: pitching "it'll work for you" off an all-code task set risks
+  reading as overselling. Scoping the claim to what's actually measured
+  costs nothing to ship, vs. broadening the task set which is real future
+  work.
+
+## 2026.09.04 — outlier recovery-rate flagging in export_playbook.py
+- `export_playbook.py` now flags any intervention whose recovery rate
+  jumps sharply above the others (>=25pt gap, own rate >=50%) in both
+  the intervention-order table and the error-type routing table, with
+  an inline ⚠️ and a note to hand-inspect samples before trusting it.
+- Motivation: a high recovery rate isn't automatically "this
+  intervention works" — it can mean the intervention is leaking the
+  shape of the answer (e.g. skeleton_fill revealing code structure)
+  rather than genuinely repairing the model's reasoning. This has
+  helped surface real bugs before (see the extract_code() entry below)
+  and is now baked into the tool's own output instead of relying on
+  manually noticing it.
+- Verified against `examples/mini-coder-4b_profile.json`: correctly
+  flags `test_retry` (75%) as an outlier vs `skeleton_fill` (25%) for
+  logic errors; no false-flag on the overall intervention-order table.
+
+## 2026.09.03 — extract_code() bash-heredoc fix
+- Fixed `extract_code()` in `_multifile_assembly.py`: the markdown-fence
+  regex only matched a literal ` ```python ` or bare ` ``` ` tag. When a
+  model wrapped its answer in a different fence (observed: ` ```bash `
+  containing a `cat > file << 'EOF' ... EOF` heredoc), extraction silently
+  failed and the raw fenced text was compiled as Python as-is — an
+  instant `SyntaxError` on line 1, misclassified as a genuine model
+  coding mistake (`error_type: "syntax"`).
+- Fix: the fence regex now accepts any/no language tag, and a heredoc
+  body inside a fence is detected and unwrapped instead of being treated
+  as literal Python.
+- **⚠️ All calibration runs before this fix are suspect for models that
+  ever emit non-`python`-tagged fences or shell-heredoc wrapping.**
+  Confirmed impact on the `mini-coder-4b-q8_0` run (2026-09-03,
+  `examples/mini-coder-4b_agents.md`): 7 of 15 probe-phase failures
+  (~47%) were this exact bash-heredoc miss, not real model errors —
+  contaminating that run's entropy separation, threshold accuracy, and
+  `syntax`-error-type intervention rates. Not yet checked on
+  `granite_agents.md` / `qwen_agents.md` (2026-08-27/28) or any other
+  pre-2026-09-03 profile — treat all of them as unverified until
+  re-run or manually checked for this pattern.
+
+## 2026.08.28 — initial release
+- First public release of the Calibration Kit.
+
+<!-- Template for future entries:
+## YYYY.MM.DD — <short description>
+- What changed.
+- Contributor credit: <buyer handle> (via federation Track A).
+-->

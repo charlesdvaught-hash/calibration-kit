@@ -1,0 +1,19 @@
+__pycache__/
+*.pyc
+
+# calibration run scratch output (buyer/dev runs, not shipped) - polished
+# copies belong in examples/ instead
+_calibration_*.json
+_calibration_*_raw.jsonl
+_calibration_*_report.txt
+*.log
+AgentAnalysis_*.md
+BUSINESS_STRATEGY.md
+_ckpt_*
+
+# Exploratory scratch drivers — hardcode local paths, never shipped
+_run_function_only.py
+_tmp_*
+
+# contributions written by federation.py (buyer-local, never committed)
+contribution_track_*.json

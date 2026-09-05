@@ -1,0 +1,14 @@
+{"tasks": [
+  {"id": "smoke_add", "filename": "smoke_add.py", "func_name": "add",
+   "desc": "Write a function add(a, b) that returns the sum of a and b.",
+   "tests": [["add(2, 3)", "5"], ["add(-1, 1)", "0"]],
+   "reference": "def add(a, b):\n    return a + b\n"},
+  {"id": "smoke_flatten", "filename": "smoke_flatten.py", "func_name": "flatten",
+   "desc": "Write a function flatten(lol) that takes a list of lists and returns a single flat list in order. flatten([]) returns [].",
+   "tests": [["flatten([[1,2],[3]])", "[1,2,3]"], ["flatten([])", "[]"]],
+   "reference": "def flatten(lol):\n    return [x for sub in lol for x in sub]\n"},
+  {"id": "smoke_ends", "filename": "smoke_ends.py", "func_name": "first_last",
+   "desc": "Write a function first_last(s) that returns a two-character string made of the first and last character of s. Assume s is non-empty.",
+   "tests": [["first_last(\"hello\")", "\"ho\""], ["first_last(\"a\")", "\"aa\""]],
+   "reference": "def first_last(s):\n    return s[0] + s[-1]\n"}
+]}
