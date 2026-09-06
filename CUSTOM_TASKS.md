@@ -92,3 +92,27 @@ them.
 - Keep tasks in the cusp region: things your model passes and fails
   wholesale carry no signal. The data lives in the tasks it *sometimes*
   gets right.
+
+## The shipped HumanEval bank
+
+`_humaneval_tasks.json` is a converted copy of OpenAI's HumanEval dataset
+(164 function-completion tasks, MIT-licensed — original:
+github.com/openai/human-eval). `_humaneval_convert.py` performs the
+conversion: each task's docstring becomes the spec, the prompt plus
+canonical solution becomes the reference, and the `check()` asserts are
+parsed into eval-based tests. Every converted task was proven against its
+canonical solution before it entered the bank.
+
+**Contamination caveat.** HumanEval has been public since 2021 and is
+known to appear in model training corpora — treat raw pass rates on it as
+a floor, not a ceiling. What it cannot fake is the *signal* question: a
+memorized answer that happens to be right still goes through the model's
+own logit distribution, and the task-level holdout is exactly the check
+that asks whether the signal generalizes to tasks the calibration never
+saw. Where contamination would inflate a claim, the docs and report say
+so; the Qwen3-8B results quote the task-level transfer number alongside
+the headline accuracy for this reason.
+
+Regenerate the bank with `python _humaneval_convert.py` — requires a
+local copy of the HumanEval parquet (`_humaneval_data/`, not shipped;
+`huggingface_hub` snapshot download) plus `pandas`/`pyarrow`.

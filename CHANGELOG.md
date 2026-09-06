@@ -1,6 +1,43 @@
 # Changelog
 
-## 2026.09.05 (latest) — task-level validation, transfer estimate, benchmark audit, v1.0
+## 2026.09.06 (latest) — signal-based failure routing, 224-task HumanEval bank, Qwen3-8B calibration
+
+**1. Signal-based failure routing (pre-test).** New Phase-3 analysis step:
+`signal_failure_routing` in the profile. It splits the run's failures on
+whichever captured signal best separates their error-type distributions
+(median/mean/midpoint thresholds over every candidate — the pass/fail
+calibrated signal gets no preference, since the best splitter is
+model-specific), then reports each cluster's dominant error types and
+per-intervention recovery rates. The output is a pre-test routing rule:
+*"if the signal reads this way, expect these failure modes — try this
+intervention first"* — usable before any test executes. Distinct from the
+existing per-error-type table, which applies only after tests have run.
+Rendered in the text report, the HTML report, and the exported
+AgentAnalysis playbook.
+
+**2. HumanEval-derived task bank.** `_humaneval_convert.py` converts the
+OpenAI HumanEval dataset (MIT-licensed) into the kit's task format, with
+every converted task proven against its canonical solution before use.
+Combined with the built-in bank: 224 tasks (164 HumanEval + 60 built-in).
+Provenance, license, and the contamination caveat are documented in
+`CUSTOM_TASKS.md`.
+
+**3. Qwen3-8B Q5_K_M thinking-mode calibration** — the largest bank run so
+far. 224 probes, 37 failures, 111 intervention runs, 17 recoverable.
+Signal: `think_frac` (fraction of generation spent in reasoning tokens),
+high=good, d=+2.072, permutation p=0.000, held-out balanced accuracy 0.809
+record-level / 0.773 task-level, transfer 0.838 mean across 300 task
+splits (above chance in 100%). Failure routing on `n_tokens` splits
+"didn't engage" failures (syntax/empty output) from "thought but wrong"
+(assertion/logic). A prior non-thinking probe of the same model was
+contaminated by spontaneous-reasoning/truncation artifacts and was
+discarded — see the run notes.
+
+Also: `--max-tokens` flag for thinking models whose effective budget needs
+raising, `__FULL_CHECK__` test handling, and a fix for `max_tokens=None`
+crashing the thinking-mode probe.
+
+## 2026.09.05 — task-level validation, transfer estimate, benchmark audit, v1.0
 
 Three things shipped today after the initial v1.0 push:
 

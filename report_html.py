@@ -1080,6 +1080,63 @@ def render(profile, probes, label):
         h.append('<h3>Routing by error type</h3>')
         h.append(et_svg)
 
+    # Signal-based failure routing (pre-test)
+    sfr = profile.get("signal_failure_routing") or {}
+    if sfr.get("ran"):
+        h.append('<h3>Signal-based failure routing (pre-test)</h3>')
+        h.append('<p>Which repair to try first, predicted from the generation '
+                 'signal <strong>before</strong> you run tests. The signal '
+                 'tells you what kind of failure to expect, which tells you '
+                 'which intervention to reach for.</p>')
+        split_sig = sfr.get("split_signal", "?")
+        threshold = sfr.get("split_threshold", 0)
+        sep = sfr.get("separation_score", 0)
+        stable = sfr.get("stable", False)
+        h.append(f'<p>Failures split on <code>{E(split_sig)}</code> at '
+                 f'{threshold} (separation {sep:.2f}, '
+                 f'{"stable" if stable else "provisional"}).</p>')
+        rules = sfr.get("routing_rules", [])
+        if rules:
+            h.append('<table><thead><tr><th>Signal condition</th>'
+                     '<th>Predicted failures</th><th>Try first</th>'
+                     '<th>Recovery</th></tr></thead><tbody>')
+            for rule in rules:
+                types = ", ".join(rule.get("predicted_error_types", [])) or "various"
+                h.append(f'<tr><td><code>{E(rule["when"])}</code></td>'
+                         f'<td>{E(types)}</td>'
+                         f'<td><code>{E(rule["recommended_first"])}</code></td>'
+                         f'<td class="num">{rule["recovery_rate"]:.0%} '
+                         f'({rule["recovered"]}/{rule["attempted"]})</td></tr>')
+            h.append('</tbody></table>')
+        for cluster in sfr.get("clusters", []):
+            label = cluster["label"]
+            count = cluster["count"]
+            sig_range = cluster.get("signal_range", [0, 0])
+            sig_mean = cluster.get("signal_mean", 0)
+            dom = ", ".join(f'{t["type"]}({t["count"]})'
+                           for t in cluster.get("dominant_error_types", []))
+            rec_rate = cluster.get("recovery_rate", 0)
+            h.append(f'<details><summary>Cluster: {E(label)} — '
+                     f'{count} failures, {rec_rate:.0%} recovery</summary>'
+                     f'<p>Signal range: {sig_range[0]}–{sig_range[1]} '
+                     f'(mean {sig_mean})<br>'
+                     f'Dominant errors: {E(dom)}</p>'
+                     '<table><thead><tr><th>Intervention</th>'
+                     '<th class="num">Recovered</th><th class="num">Attempted</th>'
+                     '<th class="num">Rate</th></tr></thead><tbody>')
+            for ir in cluster.get("intervention_ranking", []):
+                h.append(f'<tr><td><code>{E(ir["intervention"])}</code></td>'
+                         f'<td class="num">{ir["recovered"]}</td>'
+                         f'<td class="num">{ir["attempted"]}</td>'
+                         f'<td class="num">{ir["rate"]:.0%}</td></tr>')
+            h.append('</tbody></table></details>')
+        note = sfr.get("note", "")
+        if note:
+            h.append(f'<p style="font-size:13px;color:var(--muted)">{E(note)}</p>')
+    elif sfr.get("reason"):
+        h.append('<h3>Signal-based failure routing (pre-test)</h3>')
+        h.append(f'<p>Not available: {E(sfr["reason"])}</p>')
+
     # Promise
     leads = build_promise(profile)
     h.append('<h2>What shows promise</h2>')

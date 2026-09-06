@@ -138,7 +138,16 @@ except ImportError:  # bank absent -- run on the original four
 # ─── Testing (eval-based) ───────────────────────────────────────────────────
 
 def test_function_code(code, task, tmpdir):
-    """Write code to file, import, run eval tests. Returns (passed, total, failures)."""
+    """Write code to file, import, run eval tests. Returns (passed, total, failures).
+
+    Supports two test formats:
+      1. (expr, expected) — eval-based: repr(eval(expr)) == repr(eval(expected))
+      2. ("__FULL_CHECK__", check_code) — exec-based: runs the check function
+         (used by HumanEval tasks whose tests have setup code that can't be
+         inlined into a single eval expression). The check_code is exec'd in
+         a namespace where the module is already imported; if it completes
+         without an AssertionError, the test passes.
+    """
     fp = os.path.join(tmpdir, task["filename"])
     if _SANDBOX_AVAILABLE:
         code = _sandbox.get_prelude(tmpdir) + code
@@ -150,8 +159,18 @@ def test_function_code(code, task, tmpdir):
     total = len(task["tests"])
     failures = []
     for expr, expected in task["tests"]:
-        test_code = runner + f"\nresult = repr({expr})\nexpected = repr({expected})\nassert result == expected, f'got {{result}}, expected {{expected}}'\nprint('PASS')\n"
-        r = subprocess.run([sys.executable, "-c", test_code], capture_output=True, text=True, timeout=10, cwd=tmpdir)
+        if expr == "__FULL_CHECK__":
+            # Exec-based test: run the check function, pass if no assertion fails
+            test_code = (runner + "\n" + expected
+                         + f"\ncheck({task['func_name']})\nprint('PASS')\n")
+            r = subprocess.run([sys.executable, "-c", test_code],
+                               capture_output=True, text=True, timeout=30,
+                               cwd=tmpdir)
+        else:
+            test_code = runner + f"\nresult = repr({expr})\nexpected = repr({expected})\nassert result == expected, f'got {{result}}, expected {{expected}}'\nprint('PASS')\n"
+            r = subprocess.run([sys.executable, "-c", test_code],
+                               capture_output=True, text=True, timeout=10,
+                               cwd=tmpdir)
         if r.returncode == 0:
             passed += 1
         else:

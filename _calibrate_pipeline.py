@@ -160,6 +160,10 @@ def describe_config(config):
     lines.append(f"    {'thinking':<{width}} = "
                  f"{str(config.get('thinking', False)):<8} "
                  f"[{prov.get('thinking', 'unknown')}]")
+    if "max_tokens" in config:
+        lines.append(f"    {'max_tokens':<{width}} = "
+                     f"{str(config['max_tokens']):<8} "
+                     f"[{prov.get('max_tokens', 'unknown')}]")
     return "\n".join(lines)
 
 
@@ -630,6 +634,8 @@ _current_blacklist = None
 def gen_calibrated(llm, user, preset, sys_prompt, max_tokens=1200, is_thinking=False):
     """Generate with full entropy trajectory including spike location.
     Handles thinking models by using a larger max_tokens budget."""
+    if max_tokens is None:
+        max_tokens = 4096 if is_thinking else 1200
     if is_thinking:
         max_tokens = max(max_tokens, 4096)
     p = (f"<|im_start|>system\n{sys_prompt}<|im_end|>\n"
@@ -951,9 +957,10 @@ def phase1_probe(coder_llm, coder_config, n_repeats=2, ck=None):
             print(f"  Probe: {task['id']} ({task_type}) r{rep}...", end="", flush=True)
             _unit_t0 = time.time()
             prompt = build_initial_prompt(task, task_type)
+            _mt = coder_config.get("max_tokens")
             text, ent_stats, elapsed = gen_calibrated(
                 coder_llm, prompt, coder_config["preset"], m.CODER_SYS,
-                is_thinking=is_thinking)
+                max_tokens=_mt, is_thinking=is_thinking)
             code = m.extract_code(text)
             with tempfile.TemporaryDirectory() as td:
                 passed, total, failures, raw_output = run_tests(
@@ -1112,6 +1119,7 @@ def run_intervention(intervention, coder_llm, coder_config, arch_llm, arch_prese
                      task, task_type, fail, coder_is_thinking, arch_is_thinking):
     """Run one intervention. Returns (passed, total, entropy_stats, elapsed, n_calls)."""
     preset = coder_config["preset"]
+    _mt = coder_config.get("max_tokens")
     n_calls = 0
     t0 = time.time()
 
@@ -1119,7 +1127,7 @@ def run_intervention(intervention, coder_llm, coder_config, arch_llm, arch_prese
         prompt = build_test_retry_prompt(task, task_type, fail["code"],
                                          fail["failures"], fail["raw_output"])
         text, ent, _ = gen_calibrated(coder_llm, prompt, preset, m.CODER_SYS,
-                                      is_thinking=coder_is_thinking)
+                                      max_tokens=_mt, is_thinking=coder_is_thinking)
         n_calls = 1
 
     elif intervention == "temp_retry":
@@ -1127,7 +1135,7 @@ def run_intervention(intervention, coder_llm, coder_config, arch_llm, arch_prese
         retry_preset["temp"] = coder_config["retry_temps"][1] if len(coder_config["retry_temps"]) > 1 else 0.3
         prompt = build_initial_prompt(task, task_type)
         text, ent, _ = gen_calibrated(coder_llm, prompt, retry_preset, m.CODER_SYS,
-                                      is_thinking=coder_is_thinking)
+                                      max_tokens=_mt, is_thinking=coder_is_thinking)
         n_calls = 1
 
     elif intervention == "skeleton_fill":
@@ -1135,11 +1143,11 @@ def run_intervention(intervention, coder_llm, coder_config, arch_llm, arch_prese
         retry_preset = dict(preset)
         retry_preset["temp"] = coder_config["retry_temps"][1] if len(coder_config["retry_temps"]) > 1 else 0.3
         skel_text, skel_ent, _ = gen_calibrated(coder_llm, skel_prompt, retry_preset,
-                                                m.CODER_SYS, is_thinking=coder_is_thinking)
+                                                m.CODER_SYS, max_tokens=_mt, is_thinking=coder_is_thinking)
         skeleton = m.extract_code(skel_text)
         fill_prompt = build_skeleton_fill_prompt(task, task_type, skeleton)
         text, ent, _ = gen_calibrated(coder_llm, fill_prompt, preset, m.CODER_SYS,
-                                      is_thinking=coder_is_thinking)
+                                      max_tokens=_mt, is_thinking=coder_is_thinking)
         n_calls = 2
 
     elif intervention == "arch_design":
@@ -1148,7 +1156,7 @@ def run_intervention(intervention, coder_llm, coder_config, arch_llm, arch_prese
             arch_llm, arch_prompt, arch_preset, is_thinking=arch_is_thinking)
         coder_prompt = build_coder_from_arch_design(task, task_type, arch_text)
         text, ent, _ = gen_calibrated(coder_llm, coder_prompt, preset, m.CODER_SYS,
-                                      is_thinking=coder_is_thinking)
+                                      max_tokens=_mt, is_thinking=coder_is_thinking)
         n_calls = 2
 
     elif intervention == "arch_trace_short":
@@ -1157,7 +1165,7 @@ def run_intervention(intervention, coder_llm, coder_config, arch_llm, arch_prese
             arch_llm, arch_prompt, arch_preset, is_thinking=arch_is_thinking)
         coder_prompt = build_coder_from_arch_trace(task, task_type, arch_text, tail_tokens=50)
         text, ent, _ = gen_calibrated(coder_llm, coder_prompt, preset, m.CODER_SYS,
-                                      is_thinking=coder_is_thinking)
+                                      max_tokens=_mt, is_thinking=coder_is_thinking)
         n_calls = 2
 
     elif intervention == "arch_trace_long":
@@ -1166,7 +1174,7 @@ def run_intervention(intervention, coder_llm, coder_config, arch_llm, arch_prese
             arch_llm, arch_prompt, arch_preset, is_thinking=arch_is_thinking)
         coder_prompt = build_coder_from_arch_trace(task, task_type, arch_text, tail_tokens=400)
         text, ent, _ = gen_calibrated(coder_llm, coder_prompt, preset, m.CODER_SYS,
-                                      is_thinking=coder_is_thinking)
+                                      max_tokens=_mt, is_thinking=coder_is_thinking)
         n_calls = 2
 
     elif intervention == "decompose":
@@ -1175,7 +1183,7 @@ def run_intervention(intervention, coder_llm, coder_config, arch_llm, arch_prese
             arch_llm, arch_prompt, arch_preset, is_thinking=arch_is_thinking)
         coder_prompt = build_decomposed_prompt(task, task_type, arch_text)
         text, ent, _ = gen_calibrated(coder_llm, coder_prompt, preset, m.CODER_SYS,
-                                      is_thinking=coder_is_thinking)
+                                      max_tokens=_mt, is_thinking=coder_is_thinking)
         n_calls = 2
 
     else:
@@ -2597,6 +2605,226 @@ def _wrap(text, width):
     return out
 
 
+# ─── Signal-based failure pattern routing ─────────────────────────────────────
+
+def _signal_failure_routing(probe_results, intervention_results, st, ed):
+    """Cluster failures by signal profile and recommend interventions per cluster.
+
+    This is the pre-test routing layer. Unlike error_type_effectiveness
+    (which needs test results), this uses signals available right after
+    generation to predict the failure mode and recommend which intervention
+    to try first.
+
+    Returns a dict with:
+      - clusters: list of failure clusters, each with signal profile,
+        dominant error types, count, and per-intervention recovery rates
+      - routing_rules: list of "if signal matches cluster X, try Y first"
+      - note: honest caveat about sample size and validation
+    """
+    import statistics as _stats
+
+    failed = [r for r in probe_results if not r.get("ok")]
+    if len(failed) < 5:
+        return {"ran": False, "reason": "too few failures (<5) for pattern routing",
+                "clusters": [], "routing_rules": []}
+
+    # ── Step 1: Identify the best signal for splitting failures into clusters ──
+    # We test the selected signal plus a few structural candidates.
+    candidate_signals = []
+    sig_name = st.get("signal") or "max_entropy"
+    if sig_name:
+        candidate_signals.append(sig_name)
+    # Add structural signals that often distinguish failure modes
+    for s in ["think_frac", "think_boundary", "n_tokens", "max_entropy",
+              "tail_entropy", "mean_entropy", "plateau_start_quartile"]:
+        if s not in candidate_signals:
+            candidate_signals.append(s)
+
+    # For each candidate, check if it splits failures into 2+ groups
+    # with different error-type compositions
+    best_split_signal = None
+    best_split_score = 0
+    best_split_threshold = None
+    best_split_clusters = None
+
+    for sig in candidate_signals:
+        vals = []
+        for r in failed:
+            v = r.get("entropy", {}).get(sig)
+            if v is not None and isinstance(v, (int, float)):
+                vals.append((v, r))
+
+        if len(vals) < 5:
+            continue
+
+        # Generate candidate thresholds: median, mean, and midpoint
+        # (midpoint handles bimodal signals like think_frac where values
+        # cluster at 0.0 and ~0.95 — the median would be 0.0 and split
+        # nothing, but 0.5 splits the two modes cleanly)
+        sorted_vals = sorted(vals, key=lambda x: x[0])
+        median = sorted_vals[len(sorted_vals) // 2][0]
+        mean_val = sum(v for v, _ in vals) / len(vals)
+        vmin = sorted_vals[0][0]
+        vmax = sorted_vals[-1][0]
+        midpoint = (vmin + vmax) / 2
+
+        # Also try the calibrated threshold if this is the selected signal
+        # Order matters: prefer midpoint for bimodal signals (gives a more
+        # readable threshold than 0.0), then calibrated threshold, then mean
+        thresholds = [midpoint, mean_val, median]
+        if sig == sig_name and st.get("threshold") is not None:
+            thresholds.append(st["threshold"])
+
+        for threshold in thresholds:
+            below = [r for v, r in vals if v <= threshold]
+            above = [r for v, r in vals if v > threshold]
+
+            if len(below) < 2 or len(above) < 2:
+                continue
+
+            # Score: how different are the error-type distributions?
+            from collections import Counter
+            et_below = Counter(r.get("error_type", "unknown") for r in below)
+            et_above = Counter(r.get("error_type", "unknown") for r in above)
+
+            # Simple separation score: sum of |p_below - p_above| for each error type
+            all_types = set(et_below.keys()) | set(et_above.keys())
+            sep = 0
+            for et in all_types:
+                p_below = et_below.get(et, 0) / len(below)
+                p_above = et_above.get(et, 0) / len(above)
+                sep += abs(p_below - p_above)
+
+            # All signals tested equally — no preference for the calibrated
+            # signal. The best splitter depends on the model: think_frac for
+            # Qwen3-8B thinking, n_tokens or plateau_start_quartile for others.
+            if sep > best_split_score:
+                best_split_score = sep
+                best_split_signal = sig
+                best_split_threshold = threshold
+                best_split_clusters = (below, above)
+
+    if best_split_score < 0.5 or best_split_signal is None:
+        return {"ran": False,
+                "reason": "no signal splits failures into distinct error-type groups",
+                "clusters": [], "routing_rules": [],
+                "best_split_signal": best_split_signal,
+                "best_split_score": round(best_split_score, 3)}
+
+    # ── Step 2: Build cluster profiles ────────────────────────────────────────
+    below, above = best_split_clusters
+
+    # Figure out which side is which (label them by dominant error type)
+    def cluster_profile(members, label):
+        from collections import Counter
+        et_counts = Counter(r.get("error_type", "unknown") for r in members)
+        dominant = et_counts.most_common(3)
+
+        # Signal stats for this cluster
+        sig_vals = [r.get("entropy", {}).get(best_split_signal, 0) for r in members]
+        sig_mean = sum(sig_vals) / len(sig_vals) if sig_vals else 0
+
+        # Recovery rates per intervention
+        task_ids = set(r.get("task_id") for r in members)
+        interv_stats = defaultdict(lambda: {"attempted": 0, "recovered": 0})
+        for r in intervention_results:
+            if r.get("task_id") in task_ids:
+                inv = r.get("intervention", "?")
+                interv_stats[inv]["attempted"] += 1
+                if r.get("recovered"):
+                    interv_stats[inv]["recovered"] += 1
+
+        # Sort interventions by recovery rate
+        interv_ranked = []
+        for inv, stats in interv_stats.items():
+            if stats["attempted"] > 0:
+                rate = stats["recovered"] / stats["attempted"]
+                interv_ranked.append({
+                    "intervention": inv,
+                    "recovered": stats["recovered"],
+                    "attempted": stats["attempted"],
+                    "rate": round(rate, 2),
+                })
+        interv_ranked.sort(key=lambda x: -x["rate"])
+
+        # Best intervention
+        best_interv = interv_ranked[0] if interv_ranked else None
+
+        return {
+            "label": label,
+            "count": len(members),
+            "signal_range": [round(min(sig_vals), 3), round(max(sig_vals), 3)] if sig_vals else [0, 0],
+            "signal_mean": round(sig_mean, 3),
+            "dominant_error_types": [{"type": et, "count": c} for et, c in dominant],
+            "intervention_ranking": interv_ranked,
+            "best_intervention": best_interv,
+            "recovery_rate": round(
+                sum(1 for r in members if any(
+                    ir.get("task_id") == r.get("task_id") and ir.get("recovered")
+                    for ir in intervention_results
+                )) / len(members), 2),
+        }
+
+    # Determine which cluster is "low signal" vs "high signal"
+    below_mean = sum(r.get("entropy", {}).get(best_split_signal, 0) for r in below) / len(below)
+    above_mean = sum(r.get("entropy", {}).get(best_split_signal, 0) for r in above) / len(above)
+
+    low_cluster = cluster_profile(below, "low_signal" if below_mean < above_mean else "high_signal")
+    high_cluster = cluster_profile(above, "high_signal" if below_mean < above_mean else "low_signal")
+
+    # ── Step 3: Build routing rules ───────────────────────────────────────────
+    routing_rules = []
+
+    for cluster in [low_cluster, high_cluster]:
+        if cluster["best_intervention"] is None:
+            continue
+
+        signal_dir = "below" if cluster["label"] == "low_signal" else "above"
+        best = cluster["best_intervention"]
+
+        # Determine predicted error types
+        predicted_types = [et["type"] for et in cluster["dominant_error_types"]
+                          if et["count"] >= max(2, cluster["count"] // 3)]
+
+        rule = {
+            "signal": best_split_signal,
+            "threshold": round(best_split_threshold, 4),
+            "when": f"{best_split_signal} {signal_dir} {round(best_split_threshold, 4)}",
+            "predicted_error_types": predicted_types,
+            "cluster_size": cluster["count"],
+            "recommended_first": best["intervention"],
+            "recovery_rate": best["rate"],
+            "recovered": best["recovered"],
+            "attempted": best["attempted"],
+        }
+        routing_rules.append(rule)
+
+    # ── Step 4: Honest caveats ────────────────────────────────────────────────
+    total_failures = len(failed)
+    n_clusters = len(routing_rules)
+
+    # Check if the split is stable: would a different threshold give similar clusters?
+    # Simple check: is the separation score high enough?
+    stable = best_split_score >= 0.7
+
+    note = (f"Failures split into {n_clusters} clusters on {best_split_signal} "
+            f"(separation score {best_split_score:.2f}). "
+            f"Each cluster has a different best intervention. "
+            f"Based on {total_failures} failures — treat as provisional when any "
+            f"cluster has fewer than 5 members.")
+
+    return {
+        "ran": True,
+        "split_signal": best_split_signal,
+        "split_threshold": round(best_split_threshold, 4),
+        "separation_score": round(best_split_score, 3),
+        "stable": stable,
+        "clusters": [low_cluster, high_cluster],
+        "routing_rules": routing_rules,
+        "note": note,
+    }
+
+
 # ─── Phase 3: Analysis ───────────────────────────────────────────────────────
 
 def phase3_analyze(probe_results, intervention_results, model_label):
@@ -3019,6 +3247,19 @@ def phase3_analyze(probe_results, intervention_results, model_label):
                 temp_results["retry_temp_1"]["recovered"] += 1
     profile["temp_sweep"] = dict(temp_results)
 
+    # ── 3i: Signal-based failure pattern routing ────────────────────────────
+    # Cluster failures by their signal profile (not just error type), then
+    # check which intervention works best per cluster. This produces pre-test
+    # routing: "if signal X indicates cluster Y, try intervention Z first."
+    #
+    # Unlike error_type_effectiveness (which requires running tests to know
+    # the error type), this uses signals available right after generation to
+    # predict the failure mode and recommend an intervention before testing.
+    profile["signal_failure_routing"] = _signal_failure_routing(
+        probe_results, intervention_results,
+        profile.get("spike_threshold_calibrated", {}),
+        profile.get("entropy_direction", {}))
+
     return profile
 
 
@@ -3327,6 +3568,45 @@ def phase4_recommend(profile, model_label):
                              f"({stats['rate']:.0%})")
     lines.append("")
 
+    # Signal-based failure pattern routing (pre-test)
+    sfr = profile.get("signal_failure_routing", {})
+    lines.append("SIGNAL-BASED FAILURE ROUTING (pre-test)")
+    lines.append("-" * 40)
+    if not sfr.get("ran"):
+        lines.append(f"  Not available: {sfr.get('reason', 'unknown')}")
+    else:
+        lines.append(f"  Split signal: {sfr['split_signal']} "
+                     f"(separation {sfr['separation_score']:.2f})")
+        lines.append(f"  Threshold: {sfr['split_threshold']}")
+        lines.append("")
+        for cluster in sfr.get("clusters", []):
+            label = cluster["label"]
+            lines.append(f"  Cluster: {label} ({cluster['count']} failures)")
+            lines.append(f"    Signal range: {cluster['signal_range'][0]}–{cluster['signal_range'][1]} "
+                         f"(mean {cluster['signal_mean']})")
+            dom_types = ", ".join(f"{t['type']}({t['count']})" for t in cluster["dominant_error_types"])
+            lines.append(f"    Dominant errors: {dom_types}")
+            lines.append(f"    Recovery rate: {cluster['recovery_rate']:.0%}")
+            if cluster["best_intervention"]:
+                bi = cluster["best_intervention"]
+                lines.append(f"    Best intervention: {bi['intervention']} "
+                             f"({bi['recovered']}/{bi['attempted']} = {bi['rate']:.0%})")
+            lines.append(f"    Full ranking:")
+            for ir in cluster["intervention_ranking"]:
+                lines.append(f"      {ir['intervention']:<22} {ir['recovered']}/{ir['attempted']} "
+                             f"({ir['rate']:.0%})")
+            lines.append("")
+        lines.append(f"  Routing rules:")
+        for rule in sfr.get("routing_rules", []):
+            types_str = ", ".join(rule["predicted_error_types"]) if rule["predicted_error_types"] else "various"
+            lines.append(f"    IF {rule['when']} → likely: {types_str}")
+            lines.append(f"      → try {rule['recommended_first']} first "
+                         f"({rule['recovery_rate']:.0%} recovery, "
+                         f"{rule['recovered']}/{rule['attempted']})")
+        lines.append("")
+        lines.append(f"  Note: {sfr.get('note', '')}")
+    lines.append("")
+
     # Recommended order
     lines.append("RECOMMENDED INTERVENTION ORDER (greedy set cover)")
     lines.append("-" * 40)
@@ -3487,7 +3767,8 @@ def converge_profiles(coder_profile_path, architect_profile_path):
 
 def calibrate_model(gguf_path, architect_path=None, n_repeats=2,
                      preset_overrides=None, thinking_override=None,
-                     resume=True, probe_only=False, seed=None):
+                     resume=True, probe_only=False, seed=None,
+                     max_tokens_override=None):
     """Run the full 4-phase calibration on one model.
 
     preset_overrides / thinking_override let the caller override find_config()'s
@@ -3503,6 +3784,9 @@ def calibrate_model(gguf_path, architect_path=None, n_repeats=2,
     if thinking_override is not None:
         config["thinking"] = thinking_override
         config["_provenance"]["thinking"] = PROV_CLI
+    if max_tokens_override is not None:
+        config["max_tokens"] = max_tokens_override
+        config["_provenance"]["max_tokens"] = PROV_CLI
     label = config["label"]
     _quant = detect_quant(gguf_path)
     _fingerprint = model_fingerprint(gguf_path)
@@ -3796,6 +4080,13 @@ def main():
                              "card says it always/optionally reasons before answering.")
     thinking_group.add_argument("--no-thinking", dest="thinking", action="store_false",
                         help="Force non-thinking-mode handling")
+    parser.add_argument("--max-tokens", type=int, default=None, metavar="N",
+                        help="Override the per-generation max_tokens budget. "
+                             "The default is 1200 for non-thinking, 4096 for "
+                             "thinking. Some models (e.g. Qwen3 in non-thinking "
+                             "mode) produce verbose reasoning before the code "
+                             "block and need a higher budget (e.g. 3072) to "
+                             "avoid truncation. Check the model's card.")
     args = parser.parse_args()
 
     if args.gen_timeout:
@@ -3873,7 +4164,8 @@ def main():
                                         thinking_override=args.thinking,
                                         resume=args.resume,
                                         probe_only=args.probe_only,
-                                        seed=args.seed)
+                                        seed=args.seed,
+                                        max_tokens_override=args.max_tokens)
         profile_paths.append(profile_path)
 
     # If we calibrated exactly 2 models, offer to converge

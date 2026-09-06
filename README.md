@@ -25,7 +25,7 @@ After one calibration run:
   new generations?) and on held-out *tasks* (does it separate generations
   of tasks it never saw?). Direction is discovered, never assumed: high can
   mean wrong, high can mean right, and which one it is differs by model.
-  So far one of three models has a usable signal, and it transfers to
+  So far two of four models have a usable signal, and both transfer to
   unseen tasks — the other two got an honest `none`. Nothing here
   transfers between models, which is exactly why it has to be run against
   yours.
@@ -36,6 +36,10 @@ After one calibration run:
   detected, and the `--repeats` setting that would settle it.
 - **An intervention order** — which repair strategies work, ranked by
   coverage, with per-error-type routing
+- **Pre-test failure routing** — when a generation is going to fail, the
+  signal often predicts *which kind* of failure it will be (e.g.
+  disengaged/empty output vs a real logic bug) before the tests run, and
+  which intervention to reach for first in each case
 - **A cost ceiling** — max recovery stages, bail conditions, when to stop
   trying
 - **Negative results** — what doesn't work for your model, so you don't
@@ -170,6 +174,13 @@ expected value against it before any GPU time is spent — a wrong
 ground-truth answer is refused, not warned about. Runs record the task
 file's hash so results from different task sets are never silently mixed.
 Schema and rules: `CUSTOM_TASKS.md`.
+
+A HumanEval-derived bank also ships (`_humaneval_tasks.json`, built by
+`_humaneval_convert.py` from the OpenAI HumanEval dataset, MIT-licensed).
+Provenance and the contamination caveat are documented in
+`CUSTOM_TASKS.md` — short version: HumanEval is public and has been in
+training data since 2021, so treat pass rates on it as a floor and lean on
+the task-level holdout for the signal claims.
 
 The older scripts (`_calibrate_pipeline.py`, `_calibrate_adaptive.py`,
 `export_playbook.py`) still work if you call them directly. You shouldn't
@@ -453,17 +464,18 @@ survives.
 
 | model | bank | probes (unique) | failures | usable signal | recoverable |
 |---|---|---|---|---|---|
+| Qwen3-8B (Q5_K_M, thinking mode) | 224-task (164 HumanEval + 60 built-in) | 224 | 37 | yes — `think_frac`, high=good; **transfers to unseen tasks** (0.838 mean, above chance in 100% of 300 splits) | 17/37 |
 | Qwen3-4B-Instruct-2507 (Q5_K_L) | 60-task | 108 | 20 | yes — `max_entropy`/plateau, high=bad; **transfers to unseen tasks** (0.73, above chance in 92% of splits) | 11/20 |
 | granite-4.1-3b (Q5_K_M) | 60-task | 60 | 8 | none — underpowered (MDE d≥1.06); task-level check: below chance | 4/8 |
 | Qwen3-4B-Instruct-2507 (Q5_K_L) | 18-task (superseded) | 180 ×3 | 32–33 | yes — early-window, replicated *on that bank only* | 30/33 |
 | granite-4.1-3b (Q5_K_M) | 18-task (superseded) | 108 | 29 | none, at MDE d≥0.61 | 18/29 |
 | mini-coder-4b (Q8_0) | 18-task (superseded) | 36 | 11 | none | 4/11 |
 
-On the current task bank: one model has a usable signal, one does not.
-**That is the honest number,
+Across the current banks: two models have usable signals that transfer to
+unseen tasks, two do not. **That is the honest number,
 and it is why you run this rather than copy someone's config.** A model with
 no signal is a real answer — it tells you not to spend compute on a gate that
-buys nothing, and you still get the repair routing, which works on all three.
+buys nothing, and you still get the repair routing, which works on all of them.
 
 ### Scope: the file, not the family
 
@@ -495,10 +507,18 @@ designed wrong, is in `research/`.
 
 ### The examples themselves
 
-**Current (60-task bank, expanded capture):**
+**Current:**
 
+- **`qwen3-8b_*`** — the 224-task bank (164 HumanEval + 60 built-in harder
+  tasks), Qwen3-8B in thinking mode at recommended sampling settings.
+  `think_frac` (fraction of the generation spent in reasoning tokens),
+  high=good, survives correction and transfers to unseen tasks (0.838 mean
+  balanced accuracy, above chance in 100% of 300 task splits). Also the
+  first run with pre-test failure routing: a generation-length signal
+  separates "didn't engage" failures (syntax/empty output) from
+  "thought but got it wrong" failures (assertion/logic).
 - **`qwen60_*`** — profile, report, AgentAnalysis, and a seed-77 replication
-  (`qwen60_seed77_*`). The model with a signal on this bank:
+  (`qwen60_seed77_*`). The model with a signal on the 60-task bank:
   `max_entropy`/plateau, high=bad — and a clear demonstration that a
   signature is per-model *and per-task-set*: the 18-task early-window
   result did not replicate here.
@@ -570,11 +590,12 @@ candidates to find the one that fixes an obscure bug. What calibration
 changes is **how efficiently** it searches.
 
 Where a calibrated signal exists it lets you order candidates and bail
-early. On every model calibrated so far, no entropy signal has survived
-significance testing, so in practice assume you run the full sweep. What
-calibration reliably buys today is the **repair order and the
-per-error-type routing** — which strategy to reach for when a generation
-fails, and when to stop retrying.
+early — two of the four models calibrated so far have one that survives
+correction and transfers to unseen tasks; the other two got an honest
+`none` and you run the full sweep. Either way, calibration reliably buys
+the **repair order and the failure routing** — which strategy to reach for
+when a generation fails (both pre-test, from the signal, and per error
+type, once tests run), and when to stop retrying.
 
 What calibration does NOT do:
 - Give the model context it doesn't have

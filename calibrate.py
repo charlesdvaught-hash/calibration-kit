@@ -81,6 +81,13 @@ def _add_preset_flags(p):
                         "A generation that exceeds it is aborted and scored as "
                         "a failure, so one hung generation cannot stall an "
                         "unattended sweep. Default: no limit.")
+    p.add_argument("--max-tokens", type=int, default=None, metavar="N",
+                   help="Override the per-generation max_tokens budget. "
+                        "The default is 1200 for non-thinking, 4096 for "
+                        "thinking. Some models (e.g. Qwen3 in non-thinking "
+                        "mode) produce verbose reasoning before the code "
+                        "block and need a higher budget (e.g. 3072) to "
+                        "avoid truncation. Check the model's card.")
 
 
 def _add_task_flags(p):
@@ -115,6 +122,8 @@ def _forward_preset_flags(args):
         out.append("--thinking")
     elif args.thinking is False:
         out.append("--no-thinking")
+    if getattr(args, "max_tokens", None) is not None:
+        out += ["--max-tokens", str(args.max_tokens)]
     return out
 
 

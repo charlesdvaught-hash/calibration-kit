@@ -72,6 +72,9 @@ GPU, longer on CPU):
   the `--repeats` setting that would settle it
 - **An intervention order** — which repair strategies work, ranked by coverage,
   with per-error-type routing
+- **Pre-test failure routing** — which signal split best separates the
+  failure modes, and which intervention to try first for each side, readable
+  before any test executes
 - **A cost ceiling** — max recovery stages, bail conditions, when to stop trying
 - **Negative results** — what doesn't work for your model, so you don't waste
   time on it
@@ -379,6 +382,8 @@ The analysis contains:
 - Model-specific entropy signal, direction, threshold, separation
 - Intervention order with recovery rates and sample sizes
 - Error-type routing table
+- Signal-based failure routing (pre-test) — the failure-mode split and the
+  first-try recommendation per cluster
 - Cost ceiling and bail conditions
 - Negative results (what doesn't work)
 - Single-run snapshot caveat
