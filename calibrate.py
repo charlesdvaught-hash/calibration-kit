@@ -76,6 +76,38 @@ def _add_preset_flags(p):
                         "expects <think> blocks)")
     g.add_argument("--no-thinking", dest="thinking", action="store_false",
                    help="Force non-thinking-mode handling")
+    p.add_argument("--gen-timeout", type=float, default=None,
+                   help="Wall-clock budget in seconds for a single generation. "
+                        "A generation that exceeds it is aborted and scored as "
+                        "a failure, so one hung generation cannot stall an "
+                        "unattended sweep. Default: no limit.")
+    p.add_argument("--max-tokens", type=int, default=None, metavar="N",
+                   help="Override the per-generation max_tokens budget. "
+                        "The default is 1200 for non-thinking, 4096 for "
+                        "thinking. Some models (e.g. Qwen3 in non-thinking "
+                        "mode) produce verbose reasoning before the code "
+                        "block and need a higher budget (e.g. 3072) to "
+                        "avoid truncation. Check the model's card.")
+
+
+def _add_task_flags(p):
+    p.add_argument("--tasks", default=None, metavar="PATH.json",
+                   help="Calibrate on your own task file instead of the "
+                        "built-in bank. Tasks are validated and their "
+                        "reference implementations proven before any GPU "
+                        "time is spent. See CUSTOM_TASKS.md.")
+    p.add_argument("--tasks-mode", choices=("replace", "extend"),
+                   default="replace",
+                   help="replace: run only your tasks (default). "
+                        "extend: run yours in addition to the built-in bank.")
+
+
+def _forward_task_flags(args):
+    out = []
+    if getattr(args, "tasks", None):
+        out += ["--tasks", args.tasks, "--tasks-mode",
+                getattr(args, "tasks_mode", "replace") or "replace"]
+    return out
 
 
 def _forward_preset_flags(args):
@@ -84,10 +116,14 @@ def _forward_preset_flags(args):
         val = getattr(args, flag.lstrip("-").replace("-", "_"))
         if val is not None:
             out += [flag, str(val)]
+    if getattr(args, "gen_timeout", None):
+        out += ["--gen-timeout", str(args.gen_timeout)]
     if args.thinking is True:
         out.append("--thinking")
     elif args.thinking is False:
         out.append("--no-thinking")
+    if getattr(args, "max_tokens", None) is not None:
+        out += ["--max-tokens", str(args.max_tokens)]
     return out
 
 
@@ -158,6 +194,15 @@ def cmd_estimate(args):
     import _multifile_assembly as m
     from _checkpoint import fmt_duration
 
+    if getattr(args, "tasks", None):
+        import _custom_tasks
+        try:
+            cp.set_task_source(args.tasks,
+                               extend=(args.tasks_mode == "extend"))
+        except _custom_tasks.TaskFileError as e:
+            print(f"ERROR: task file refused: {e}")
+            return 1
+
     config = cp.find_config(path)
     print(f"\nModel: {os.path.basename(path)}")
     print(cp.describe_config(config))
@@ -224,7 +269,7 @@ def cmd_run(args):
         argv.append("--probe-only")
     if getattr(args, "seed", None) is not None:
         argv += ["--seed", str(args.seed)]
-    argv += _forward_preset_flags(args)
+    argv += _forward_preset_flags(args) + _forward_task_flags(args)
     return _dispatch("_calibrate_pipeline", argv)
 
 
@@ -233,7 +278,27 @@ def cmd_adaptive(args):
     if args.architect:
         argv += ["--architect", args.architect]
     argv += _forward_preset_flags(args)
+    if getattr(args, "tasks", None):
+        # The adaptive script predates the task-file flag; route through the
+        # main pipeline's probe path instead of silently ignoring it.
+        print("NOTE: --tasks is not supported by 'adaptive'; use 'run'.")
+        return 1
     return _dispatch("_calibrate_adaptive", argv)
+
+
+def cmd_validate_tasks(args):
+    """Prove a custom task file before any GPU time is spent."""
+    import _custom_tasks
+    try:
+        tasks = _custom_tasks.load_task_file(args.tasks, prove=True)
+    except _custom_tasks.TaskFileError as e:
+        print(f"INVALID: {e}")
+        return 1
+    print(f"\n{len(tasks)} task(s) valid — every reference implementation "
+          f"passed all of its own tests.")
+    print("Use with: python calibrate.py run --model <model.gguf> "
+          f"--tasks {args.tasks}")
+    return 0
 
 
 def cmd_reanalyze(args):
@@ -331,6 +396,23 @@ def cmd_converge(args):
                      ["--converge", args.coder_profile, args.arch_profile])
 
 
+def cmd_proxy(args):
+    """Run the OpenAI-compatible calibration proxy."""
+    from calibration_proxy.config import ProxyConfig
+    from calibration_proxy.proxy import ProxyApp
+    cfg = ProxyConfig(
+        upstream_url=args.upstream,
+        listen_host=args.host,
+        listen_port=args.port,
+        profile_path=args.profile,
+        log_path=args.log,
+        mode=args.mode,
+        top_logprobs=args.top_logprobs,
+        dashboard_enabled=not args.no_dashboard,
+    )
+    ProxyApp(cfg).run()
+
+
 def build_parser():
     p = argparse.ArgumentParser(
         prog="calibrate",
@@ -349,6 +431,7 @@ def build_parser():
     sp_est.add_argument("--model", required=True)
     sp_est.add_argument("--architect", default=None)
     sp_est.add_argument("--repeats", type=int, default=2)
+    _add_task_flags(sp_est)
     sp_est.set_defaults(func=cmd_estimate)
 
     sp_run = sub.add_parser("run", help="Full calibration (resumable)")
@@ -366,13 +449,22 @@ def build_parser():
                         default=True,
                         help="Ignore any checkpoint and start clean")
     _add_preset_flags(sp_run)
+    _add_task_flags(sp_run)
     sp_run.set_defaults(func=cmd_run)
 
     sp_ad = sub.add_parser("adaptive", help="Adaptive calibration variant")
     sp_ad.add_argument("--model", required=True)
     sp_ad.add_argument("--architect", default=None)
     _add_preset_flags(sp_ad)
+    _add_task_flags(sp_ad)
     sp_ad.set_defaults(func=cmd_adaptive)
+
+    sp_vt = sub.add_parser("validate-tasks",
+                         help="Prove a custom task file's expected values "
+                              "against its own reference implementations — "
+                              "before any GPU time is spent")
+    sp_vt.add_argument("tasks", metavar="PATH.json")
+    sp_vt.set_defaults(func=cmd_validate_tasks)
 
     sp_re = sub.add_parser("reanalyze",
                            help="Recompute analysis from a saved raw run "
@@ -404,6 +496,24 @@ def build_parser():
     sp_cv.add_argument("coder_profile")
     sp_cv.add_argument("arch_profile")
     sp_cv.set_defaults(func=cmd_converge)
+
+    sp_px = sub.add_parser("proxy",
+                           help="Run the OpenAI-compatible calibration proxy")
+    sp_px.add_argument("--upstream", default="http://127.0.0.1:8080",
+                       help="Upstream OpenAI-compatible server URL")
+    sp_px.add_argument("--host", default="127.0.0.1",
+                       help="Host to listen on")
+    sp_px.add_argument("--port", type=int, default=9090,
+                       help="Port to listen on")
+    sp_px.add_argument("--profile", default=None,
+                       help="Profile JSON to score responses with")
+    sp_px.add_argument("--log", default=None,
+                       help="Path to append-only request log")
+    sp_px.add_argument("--mode", choices=("observe", "gate"), default="observe")
+    sp_px.add_argument("--top-logprobs", type=int, default=20)
+    sp_px.add_argument("--no-dashboard", action="store_true",
+                       help="Disable the local dashboard/status page")
+    sp_px.set_defaults(func=cmd_proxy)
 
     return p
 
