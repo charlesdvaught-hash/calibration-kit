@@ -3919,6 +3919,26 @@ def calibrate_model(gguf_path, architect_path=None, n_repeats=2,
     print(f"PHASE 3: ANALYSIS")
     print(f"{'='*70}")
     profile = phase3_analyze(probe_results, intervention_results, label)
+
+    # Tokenizer-derived metadata for the runtime proxy. The proxy never loads
+    # a GGUF, so the profile must carry the exact token texts it needs.
+    def _piece(tid):
+        s = coder_llm._model.token_to_piece(int(tid))
+        if isinstance(s, bytes):
+            s = s.split(b"\x00")[0].decode("utf-8", errors="ignore")
+        return s.rstrip("\x00")
+
+    profile["structural_tokens"] = [_piece(tid) for tid in (sp._current_blacklist or [])]
+    try:
+        _think_ids = coder_llm.tokenize("\u003c\u002fthink\u003e".encode("utf-8"),
+                                        add_bos=False)
+        if len(_think_ids) == 1:
+            profile["thinking_markers"] = [_piece(_think_ids[0])]
+        else:
+            profile["thinking_markers"] = []
+    except Exception:
+        profile["thinking_markers"] = []
+
     profile["model_file"] = os.path.basename(gguf_path)
     profile["config"] = config
     # Persist exactly what was used, and where each value came from, so a

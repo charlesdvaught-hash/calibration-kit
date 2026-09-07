@@ -47,7 +47,7 @@ and no identifiers.
   measures pass/fail code tasks. If your use case has no automated
   correctness check, the kit has nothing to say about it, and that is
   documented before you buy.
-- Writing your integration code.
+- Writing your integration code. The kit ships an OpenAI-compatible proxy and documented configs for Aider, Continue, Cline, LocalHarness, and mini-swe-agent in `examples/harness-integrations/README.md`, and a `calibrate setup` wizard that prints the exact command for your harness. Support still does not write bespoke integrations beyond that.
 
 ## Hardware and prerequisites
 

@@ -1,6 +1,76 @@
 # Changelog
 
-## 2026.09.06 (latest) — signal-based failure routing, 224-task HumanEval bank, Qwen3-8B calibration
+## 2026.09.07 — the product becomes a runtime calibration layer
+
+This release changes what the kit is *for*. It began as an offline profiler
+that ran a task bank and exported an `AgentAnalysis.md`. That still exists,
+but the main path is now:
+
+1. Install the binary.
+2. Run `calibrate setup` once. It finds your local backend, matches a profile,
+   and prints the harness command.
+3. Run `calibrate proxy`. It sits between your harness and the backend,
+   records every request, scores live generations, and re-learns from the
+   last window of work every night.
+
+The kit is now a closed-loop runtime layer, not just a report generator.
+
+### What's new in this release
+
+**1. Self-setup wizard.** `calibrate setup` auto-detects local OpenAI-compatible
+backends on common ports (`8080` llama-server, `1234` LM Studio, `11434`
+Ollama, `8000` vLLM), matches the loaded model to a profile, writes a
+`settings.json`, and prints the exact start command for Aider, Continue, Cline,
+LocalHarness, or mini-swe-agent.
+
+**2. Rolling-window nightly reanalysis.** `calibrate proxy --reanalyze-at 02:00
+--window-tasks 200` keeps the last 200 unique tasks and re-runs the calibration
+pipeline on that window every night. `--window-hours` adds an age cutoff. The
+profile fingerprint drifts with the actual task pool.
+
+**3. Intervention plan in every response.** The proxy's `calibration` verdict
+now includes `intervention_plan`: the ranked escalation order plus conditional
+`signal_failure_routing` rules with predicted error types and recovery rates.
+Harnesses can read the full "if it fails, try X first" plan without touching
+headers.
+
+**4. Backend auto-detection.** `BackendProbe` tries the configured upstream,
+then common local endpoints, so `calibrate proxy` with no explicit `--upstream`
+discovers a running backend.
+
+**5. Exact model matching with path stripping.** Profiles now match even when
+backends report the full GGUF path as the model id; harmless path/case/punctuation
+differences are normalized but the underlying identity must still match exactly.
+
+**1. Self-setup wizard.** New `calibrate setup` command auto-detects a local
+OpenAI-compatible backend on common ports (`8080` llama-server, `1234` LM
+Studio, `11434` Ollama, `8000` vLLM), matches the loaded model to a profile,
+writes a `settings.json`, and prints the exact command for Aider, Continue,
+Cline, or the generic proxy start. One run of `setup` plus one run of `proxy`
+gets a harness calibrated and recording.
+
+**2. Rolling-window nightly reanalysis.** `calibrate proxy --reanalyze-at 02:00
+--window-tasks 200` keeps only the most recent 200 unique tasks and re-runs
+the calibration pipeline on that window every night. `--window-hours` adds an
+age cutoff. The profile fingerprint now drifts with the user's actual recent
+task pool instead of growing stale on the whole log.
+
+**3. Intervention plan in every response.** The proxy's `calibration` verdict
+now includes `intervention_plan`: the ranked escalation order from
+`recommended_intervention_order` plus the conditional `signal_failure_routing`
+rules with predicted error types and recovery rates. Harnesses that read the
+response can see the full "if it fails, try X first" plan.
+
+**4. Backend auto-detection.** `BackendProbe` now tries the configured
+upstream, then the common local endpoints, before giving up. `calibrate proxy`
+with no explicit `--upstream` will discover a running backend.
+
+**5. Verdict-level profile matching fix.** Model identity matching now strips
+Windows/Unix path components before comparing, so `llama_cpp.server` and other
+backends that return a full GGUF path as the model id still match their
+profile exactly.
+
+## 2026.09.06 — signal-based failure routing, 224-task HumanEval bank, Qwen3-8B calibration
 
 **1. Signal-based failure routing (pre-test).** New Phase-3 analysis step:
 `signal_failure_routing` in the profile. It splits the run's failures on

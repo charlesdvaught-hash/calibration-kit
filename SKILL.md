@@ -15,21 +15,39 @@ tags: [calibration, local-models, gguf, entropy, optimization, agent-tools, llm]
 
 ## What this is
 
-A calibration system that discovers **model-specific** strategies for your local
-GGUF models: when to trust an answer, when to retry, which repair strategy works
-for which error type, and how to stop wasting compute on answers that are likely
-wrong. It runs entirely on your hardware — no API calls, no cloud, no telemetry
-unless you explicitly approve it.
+A runtime calibration layer for local coding models. Install it, run
+`calibrate setup`, start `calibrate proxy`, and point your existing coding
+harness at one URL. It records every generation, scores it with a
+model-specific entropy signal, and re-learns from your recent work every night.
 
-You point it at a local GGUF model (and optionally a second architect/planner
-GGUF). It runs calibration tasks, captures entropy trajectories during
-generation, sweeps recovery interventions, and exports the findings as an
-`AgentAnalysis.md` file your coding agent reads automatically.
+It runs entirely on your hardware — no API calls, no cloud, no telemetry unless
+you explicitly approve it. It is not a harness; it sits between Aider, Continue,
+Cline, LocalHarness, mini-swe-agent, or any OpenAI-compatible client and your
+local inference server (llama-server, LM Studio, Ollama, vLLM).
+
+You can also run a full offline calibration from a task bank to build a profile
+from scratch.
 
 **Scope:** this calibrates against benchmark-verifiable pass/fail tasks —
 code with automated tests. Every signal and rank it produces comes from
 "did the generated code pass its tests." It is not tested on open-ended or
 subjective output, and the entropy signal is not assumed to transfer there.
+
+## Quickstart for buyers
+
+```bash
+# 1. Auto-detect backend, pick a profile, write settings.
+calibrate setup --profiles-dir examples
+
+# 2. Start the proxy.
+calibrate proxy --config /path/to/settings.json
+
+# 3. Point your harness at http://127.0.0.1:9090/v1.
+```
+
+The proxy returns `X-Calibration-Verdict` and an `intervention_plan` for every
+response, and re-builds the profile from the last `--window-tasks` every
+`--reanalyze-at` night.
 
 ## Why buy this instead of building it?
 
@@ -80,6 +98,10 @@ GPU, longer on CPU):
   time on it
 - **An `AgentAnalysis.md` file** — drop it into any project and Devin, Claude
   Code, Cursor, or 20+ other agents read it as standing instructions.
+- **An OpenAI-compatible runtime proxy** — `calibrate setup` + `calibrate proxy`
+  auto-detects a local backend, matches the profile, records every request,
+  scores generations in real time, and re-learns from the last N tasks on a
+  nightly schedule.
 
 If you provide an architect/planner model, you also get:
 
@@ -378,6 +400,47 @@ The output file is named `AgentAnalysis.md` to avoid overwriting an existing
 
 Copy `AgentAnalysis.md` to your project root (or append to an existing
 `AGENTS.md`). Your coding agent reads it as standing instructions.
+
+### Step 6.5: Runtime proxy (optional but recommended)
+
+The kit ships an OpenAI-compatible proxy that scores live generations with the
+profile and re-learns from recent work overnight.
+
+One-time setup:
+
+```bash
+calibrate setup --profiles-dir examples
+```
+
+This auto-detects a local backend (llama-server, LM Studio, Ollama, vLLM),
+selects a matching profile, writes a settings file, and prints the command for
+Aider/Continue/Cline.
+
+Run the proxy:
+
+```bash
+calibrate proxy --config /path/to/settings.json
+```
+
+Then point the harness at `http://127.0.0.1:9090/v1`.
+
+Useful flags:
+
+- `--reanalyze-at 02:00 --window-tasks 200` — re-learn every night from the
+  last 200 unique tasks.
+- `--mode observe` — record only, do not gate.
+- `--mode gate` — regenerate likely-wrong responses with a different
+  seed/temperature.
+
+Every response has headers:
+
+- `X-Calibration-Verdict` — `probably_fine`, `likely_wrong`, etc.
+- `X-Calibration-Profile` — which profile was used.
+- `X-Calibration-Request-Id` — look up the full record later.
+
+The `calibration` payload includes `intervention_plan` with the ranked
+escalation order and the conditional signal-failure routing rules. See
+`examples/harness-integrations/README.md` for harness-specific configs.
 The analysis contains:
 - Model-specific entropy signal, direction, threshold, separation
 - Intervention order with recovery rates and sample sizes
