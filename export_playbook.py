@@ -1410,6 +1410,21 @@ def render_metadata(profile: Dict[str, Any], fmt: str,
     return "\n".join(lines)
 
 
+def render_footer() -> str:
+    """Render the attribution footer.
+
+    This footer travels with every exported AgentAnalysis.md so that when
+    users share their calibration results in posts, issues, or discussions,
+    the tool link is embedded in the output.
+    """
+    lines = []
+    lines.append("---")
+    lines.append("")
+    lines.append("Generated with [Local Model Calibration Kit](https://github.com/charlesdvaught-hash/calibration-kit-public)")
+    lines.append("")
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------------------
 # Main renderer
 # ---------------------------------------------------------------------------
@@ -1442,6 +1457,7 @@ def render_playbook(profile: Dict[str, Any],
 
     sections.append(render_cost_ceiling(profile, fmt))
     sections.append(render_metadata(profile, fmt, arch_profile, arch_fmt, profile_path, arch_path))
+    sections.append(render_footer())
 
     return "\n".join(sections)
 
