@@ -78,6 +78,10 @@ def _add_preset_flags(p):
                         "expects <think> blocks)")
     g.add_argument("--no-thinking", dest="thinking", action="store_false",
                    help="Force non-thinking-mode handling")
+    p.add_argument("--no-think", dest="no_think", action="store_true",
+                   help="Append /no_think to every prompt (Qwen3 dual-mode "
+                        "soft switch — suppresses spontaneous reasoning; other "
+                        "families ignore the token)")
     p.add_argument("--gen-timeout", type=float, default=None,
                    help="Wall-clock budget in seconds for a single generation. "
                         "A generation that exceeds it is aborted and scored as "
@@ -124,6 +128,8 @@ def _forward_preset_flags(args):
         out.append("--thinking")
     elif args.thinking is False:
         out.append("--no-thinking")
+    if getattr(args, "no_think", False):
+        out.append("--no-think")
     if getattr(args, "max_tokens", None) is not None:
         out += ["--max-tokens", str(args.max_tokens)]
     return out
@@ -438,8 +444,14 @@ def cmd_learn(args):
     from calibration_proxy.learn import analyze_log
     out = args.output or f"_calibration_{Path(args.log).stem}_learned.json"
     try:
-        path = analyze_log(args.log, out)
-        print(f"Learned profile written: {path}")
+        paths = analyze_log(args.log, out)
+        if isinstance(paths, str):  # single-mode logs return one path
+            paths = [paths]
+        for p in paths:
+            print(f"Learned profile written: {p}")
+        if len(paths) > 1:
+            print("Mixed-mode log split into per-mode profiles — thinking and "
+                  "non-thinking fingerprints are never pooled.")
         return 0
     except Exception as e:
         print(f"ERROR: {e}")

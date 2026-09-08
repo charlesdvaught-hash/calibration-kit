@@ -471,10 +471,13 @@ class CalibratedEntropyTrajectory:
 
         # Pass 4: spike location
         max_idx = int(max(range(n), key=lambda i: s[i]))
-        spike_quartile = min(3, max_idx * 4 // n)  # 0=head, 1=mid-early, 2=mid-late, 3=tail
+        # Quartile chunk size must match the quartile_ents boundaries below:
+        # `max_idx // qsize` keeps the label consistent with the actual chunks
+        # when n is not divisible by 4 (the last chunk absorbs the remainder).
+        qsize = max(1, n // 4)
+        spike_quartile = min(3, max_idx // qsize)  # 0=head, 1=mid-early, 2=mid-late, 3=tail
 
         # Per-quartile averages
-        qsize = max(1, n // 4)
         quartile_ents = []
         for q in range(4):
             start = q * qsize
@@ -564,7 +567,7 @@ class CalibratedEntropyTrajectory:
             "n_tokens": n + len(self.structural),
             "n_semantic": n,
             "plateau": plateau,
-            "plateau_start_quartile": min(3, plateau_start * 4 // n) if plateau_start >= 0 else -1,
+            "plateau_start_quartile": min(3, plateau_start // qsize) if plateau_start >= 0 else -1,
             "spike_quartile": spike_quartile,           # 0=head, 3=tail
             "spike_token_idx": max_idx,
             "spike_relative_pos": max_idx / n,           # 0.0=head, 1.0=tail
@@ -638,6 +641,8 @@ def gen_calibrated(llm, user, preset, sys_prompt, max_tokens=1200, is_thinking=F
         max_tokens = 4096 if is_thinking else 1200
     if is_thinking:
         max_tokens = max(max_tokens, 4096)
+    if _NO_THINK:
+        user = user + "\n/no_think"
     p = (f"<|im_start|>system\n{sys_prompt}<|im_end|>\n"
          f"<|im_start|>user\n{user}<|im_end|>\n"
          f"<|im_start|>assistant\n")
@@ -710,6 +715,21 @@ def gen_architect_calibrated(llm, user, preset, is_thinking=False):
 _CUSTOM_TASKS = None      # list of validated custom task dicts, or None
 _CUSTOM_TASKS_EXTEND = False  # True = mix custom tasks with the built-in bank
 _TASK_SOURCE = None       # provenance record for the profile
+_NO_THINK = False         # True = append "/no_think" to every prompt
+
+
+def set_no_think(on=False):
+    """Append "/no_think" to every user prompt.
+
+    Qwen3 dual-mode models honor the /no_think soft switch in the prompt to
+    suppress spontaneous reasoning; without it, a "non-thinking" calibration
+    can silently fill its max_tokens budget with unrequested thinking and
+    produce no code at all (a contaminated run — see the discarded Qwen3-8B
+    non-thinking probe). Other model families ignore the token. This is a
+    generation switch, separate from the --thinking flag which only changes
+    how output is handled."""
+    global _NO_THINK
+    _NO_THINK = bool(on)
 
 
 def set_task_source(path=None, extend=False):
@@ -897,34 +917,53 @@ def build_decomposed_prompt(task, task_type, decomp):
 # ─── Error type classification ───────────────────────────────────────────────
 
 def classify_error(failures, code):
-    """Classify the error type from test failures and code structure.
-    Returns one of: syntax, name_error, type_error, index_error, assertion, 
-                     structural, logic, timeout, empty_output, other"""
+    """Classify the dominant error type from test failures and code structure.
+
+    Returns one of: syntax, name_error, type_error, index_error, value_error,
+                    key_error, assertion, structural, timeout, empty_output,
+                    logic, other
+
+    Each failing test is classified on its own and the majority wins. The old
+    approach — first match anywhere in the joined failure text — let one stray
+    word ('expected' in one test's output) drown out several type_errors, which
+    then fed a wrong error_type into routing statistics downstream."""
+    from collections import Counter
     if not code or len(code.strip()) < 10:
         return "empty_output"
     try:
         ast.parse(code)
     except SyntaxError:
         return "syntax"
-    fail_text = " ".join(failures).lower()
-    if "nameerror" in fail_text or "name" in fail_text and "not defined" in fail_text:
-        return "name_error"
-    if "typeerror" in fail_text:
-        return "type_error"
-    if "indexerror" in fail_text:
-        return "index_error"
-    if "timeout" in fail_text:
-        return "timeout"
-    if "assert" in fail_text or "expected" in fail_text:
-        return "assertion"
-    # Check for structural issues: missing return, missing import
-    if "importerror" in fail_text or "modulenotfound" in fail_text:
-        return "structural"
-    if "attributeerror" in fail_text:
-        return "structural"
-    if "valueerror" in fail_text or "keyerror" in fail_text:
+    if not failures:
         return "logic"
-    return "logic"
+    counts = Counter()
+    for f in failures:
+        text = str(f).lower()
+        if "timeout" in text:
+            counts["timeout"] += 1
+        elif "syntaxerror" in text:
+            counts["syntax"] += 1
+        elif "nameerror" in text or ("name" in text and "not defined" in text):
+            counts["name_error"] += 1
+        elif "typeerror" in text:
+            counts["type_error"] += 1
+        elif "indexerror" in text:
+            counts["index_error"] += 1
+        elif "valueerror" in text:
+            counts["value_error"] += 1
+        elif "keyerror" in text:
+            counts["key_error"] += 1
+        elif "importerror" in text or "modulenotfound" in text:
+            counts["structural"] += 1
+        elif "attributeerror" in text:
+            counts["structural"] += 1
+        elif "assertionerror" in text or "assert" in text or "expected" in text:
+            counts["assertion"] += 1
+        elif "traceback" in text:
+            counts["other"] += 1
+        else:
+            counts["logic"] += 1
+    return counts.most_common(1)[0][0]
 
 
 # ─── Phase 1: Probe ──────────────────────────────────────────────────────────
@@ -1212,6 +1251,19 @@ ALPHA = 0.05
 # Minimum relative separation to bother calling a direction, independent of p.
 MIN_SEPARATION = 0.08
 
+# Structural / behavioral / length signals may correlate with failure but are
+# not wrongness signatures: a high n_tokens or think_frac can mean "the task
+# was long" or "the thinking budget was cut off", which are pipeline and
+# budget artifacts rather than evidence the code is wrong. They stay in the
+# scan table (and may appear inside product/ratio composites with real
+# entropy features), they are reported as structural_best for transparency,
+# and they remain usable in signal_failure_routing (splitting failure MODES
+# is a different job than gating on correctness) -- but they are never
+# shipped as the sole gating signal.
+NON_ENTROPY_BEHAVIORAL = frozenset([
+    "n_tokens", "n_semantic", "think_frac", "think_boundary",
+])
+
 
 def permutation_p(group_a, group_b, iters=PERM_ITERS, seed=PERM_SEED):
     """Two-sided permutation p-value for a difference in means.
@@ -1242,17 +1294,27 @@ _MDE_CONST = 2.80
 
 
 def cohens_d(group_a, group_b):
-    """Standardised mean difference. 0.2 small, 0.5 medium, 0.8 large."""
+    """Standardised mean difference. 0.2 small, 0.5 medium, 0.8 large.
+
+    Pooled within-group SD: each group's variance is taken around its OWN
+    mean, then pooled. Pooling around the grand mean instead would inflate
+    the denominator by the between-group difference -- the larger the real
+    effect, the more the measured d would be deflated, so the bug would be
+    invisible precisely when a signal is strongest."""
     n_a, n_b = len(group_a), len(group_b)
     if n_a < 2 or n_b < 2:
         return 0.0
-    pooled = group_a + group_b
-    mean = sum(pooled) / len(pooled)
-    var = sum((x - mean) ** 2 for x in pooled) / len(pooled)
-    sd = var ** 0.5
+    mean_a = sum(group_a) / n_a
+    mean_b = sum(group_b) / n_b
+    var_a = sum((x - mean_a) ** 2 for x in group_a) / (n_a - 1)
+    var_b = sum((x - mean_b) ** 2 for x in group_b) / (n_b - 1)
+    if n_a + n_b - 2 <= 0:
+        return 0.0
+    pooled_var = ((n_a - 1) * var_a + (n_b - 1) * var_b) / (n_a + n_b - 2)
+    sd = pooled_var ** 0.5
     if sd == 0:
         return 0.0
-    return (sum(group_a) / n_a - sum(group_b) / n_b) / sd
+    return (mean_a - mean_b) / sd
 
 
 def min_detectable_effect(n_ok, n_fail):
@@ -1393,6 +1455,24 @@ def shape_features(ent):
         out["spike_height"] = (max(t) - base) / sd_t if sd_t > 1e-9 else 0.0
         out["late_vs_early_half"] = (sum(t[n_t // 2:]) / (n_t - n_t // 2)
                                      - sum(t[:n_t // 2]) / (n_t // 2))
+
+    # Composite structural/entropy candidates: structural and length features
+    # are never eligible as the sole gate (see NON_ENTROPY_BEHAVIORAL), but a
+    # product or ratio with an entropy feature may still separate pass from
+    # fail, so they are tested under the same correction as everything else.
+    # The entropy side is read from `out` first so quartile features (q3 etc.)
+    # computed above are usable inputs.
+    for s in ("n_tokens", "think_frac"):
+        sv = out.get(s) if isinstance(out.get(s), (int, float)) else ent.get(s)
+        if not isinstance(sv, (int, float)):
+            continue
+        for e in ("mean_entropy", "q3", "full_ent_mean",
+                  "tail_mass_mean", "kl_uniform_mean"):
+            ev = out.get(e) if isinstance(out.get(e), (int, float)) else ent.get(e)
+            if not isinstance(ev, (int, float)):
+                continue
+            out[f"{s}_x_{e}"] = sv * ev
+            out[f"{s}_div_{e}"] = sv / (ev + 1e-9)
     return out
 
 
@@ -1535,7 +1615,7 @@ def holdout_validate(probe_results):
                        f"failures; raise --repeats."),
         }
 
-    rows, best = scan_signals(train)
+    rows, best, _structural = scan_signals(train)
     if not best:
         return {
             "ran": True,
@@ -1710,7 +1790,7 @@ def task_holdout_validate(probe_results, seed=20260904, test_frac=0.3,
             out["transfer_estimate"] = transfer
         return out
 
-    rows, best = scan_signals(train)
+    rows, best, _structural = scan_signals(train)
     def _out(**kw):
         d = dict(base)
         if transfer:
@@ -2520,11 +2600,13 @@ def _coverage_core(probe_results, candidates, folds=5, seed=20260904,
 
 def scan_signals(probe_results):
     """Test every numeric entropy statistic, then correct for having tested
-    them all. Returns the scan table and the best surviving signal (or None)."""
+    them all. Returns (scan_table, best, structural_best): the table, the best
+    surviving gating signal (or None), and the best surviving structural/
+    behavioral signal reported for transparency (never used as the gate)."""
     usable = [r for r in probe_results
               if r.get("entropy", {}).get("n_semantic", 0) > 5]
     if len(usable) < 6:
-        return [], None
+        return [], None, None
 
     # Merge the recorded statistics with the derived shape features, so both
     # are tested together and the correction accounts for all of them.
@@ -2555,7 +2637,7 @@ def scan_signals(probe_results):
             "n_fail": len(fail),
         })
     if not rows:
-        return [], None
+        return [], None, None
 
     # Pre-registration. Deriving a feature after seeing the data and then
     # testing it on that same data is not something a multiple-comparison
@@ -2588,8 +2670,17 @@ def scan_signals(probe_results):
     rows.sort(key=lambda r: r["p_raw"])
     winners = [r for r in rows
                if r["survives_correction"] and abs(r["cohens_d"]) >= 0.2]
-    best = max(winners, key=lambda r: abs(r["cohens_d"])) if winners else None
-    return rows, best
+    # Structural/behavioral signals are reported separately and are never the
+    # selected gate -- see NON_ENTROPY_BEHAVIORAL for why.
+    entropy_winners = [r for r in winners
+                       if r["signal"] not in NON_ENTROPY_BEHAVIORAL]
+    structural_winners = [r for r in winners
+                          if r["signal"] in NON_ENTROPY_BEHAVIORAL]
+    best = (max(entropy_winners, key=lambda r: abs(r["cohens_d"]))
+            if entropy_winners else None)
+    structural_best = (max(structural_winners, key=lambda r: abs(r["cohens_d"]))
+                       if structural_winners else None)
+    return rows, best, structural_best
 
 
 def _wrap(text, width):
@@ -2960,7 +3051,7 @@ def phase3_analyze(probe_results, intervention_results, model_label):
     fail_spike_pos = [r["entropy"]["spike_relative_pos"] for r in fails if r["entropy"]["n_semantic"] > 5]
 
     # ── 3a2: Multi-signal scan, corrected ────────────────────────────────────
-    scan_rows, best_signal = scan_signals(probe_results)
+    scan_rows, best_signal, structural_best = scan_signals(probe_results)
     n_tested = len(scan_rows)
     nominal_only = [r["signal"] for r in scan_rows
                     if r.get("nominally_significant")
@@ -2970,6 +3061,11 @@ def phase3_analyze(probe_results, intervention_results, model_label):
     # pure noise sources just buys false flags.
     _cands = [r["signal"] for r in scan_rows
               if abs(r.get("cohens_d", 0)) >= 0.2][:15]
+    # Rule-fitting candidates exclude structural/behavioral signals: a combo
+    # rule ORs its members' flags, so a blacklisted member would still gate
+    # alone inside the combination. Coverage analysis stays descriptive and
+    # keeps them.
+    _gate_cands = [c for c in _cands if c not in NON_ENTROPY_BEHAVIORAL]
     profile["signal_coverage"] = (coverage_analysis(probe_results, _cands)
                                   if _cands else
                                   {"ran": False,
@@ -2979,8 +3075,8 @@ def phase3_analyze(probe_results, intervention_results, model_label):
     profile["holdout_validation"] = holdout_validate(probe_results)
     profile["task_holdout_validation"] = task_holdout_validate(
         probe_results, overall_best=best_signal)
-    profile["rule_recommendation"] = (recommend_rules(probe_results, _cands)
-                                      if _cands else
+    profile["rule_recommendation"] = (recommend_rules(probe_results, _gate_cands)
+                                      if _gate_cands else
                                       {"ran": False,
                                        "reason": "no candidate signal"})
     profile["signal_scan"] = {
@@ -2989,6 +3085,18 @@ def phase3_analyze(probe_results, intervention_results, model_label):
         "alpha": ALPHA,
         "correction": "Benjamini-Hochberg FDR",
         "best_surviving_signal": best_signal,
+        "structural_best": structural_best,
+        "structural_note": (
+            "A structural/behavioral signal "
+            f"({structural_best['signal']}, "
+            f"d={structural_best['cohens_d']:+.3f}, "
+            f"p_adj={structural_best['p_adjusted']:.4f}) separated pass from "
+            "fail at least as strongly as any entropy signal. It is reported "
+            "for transparency but is never shipped as the sole gate — "
+            "length/thinking-budget signals can reflect task shape or "
+            "pipeline artifacts rather than wrongness."
+            if structural_best else None
+        ),
         "nominally_significant_but_not_surviving": nominal_only,
         "signals": scan_rows,
         "note": (
@@ -3174,6 +3282,27 @@ def phase3_analyze(probe_results, intervention_results, model_label):
     profile["total_failures"] = len(total_failures)
     profile["total_recoverable"] = len(all_recovered)
 
+    # ── 3d2: Failure-type mix ────────────────────────────────────────────────
+    # A run whose failures are all one type can only teach the kit about that
+    # one failure mode — and a model that only fails one way may not expose a
+    # robust wrongness signature at all. Surface the mix so a monotone result
+    # is visible instead of hiding inside per-type statistics.
+    from collections import Counter
+    _fail_types = Counter(r.get("error_type", "unknown") for r in probe_results
+                          if not r["ok"])
+    _n_fail_total = sum(_fail_types.values())
+    profile["failure_type_mix"] = {
+        "counts": dict(_fail_types.most_common()),
+        "all_same_type": (_n_fail_total > 0 and len(_fail_types) == 1),
+        "note": (
+            f"All {_n_fail_total} failures are '{_fail_types.most_common(1)[0][0]}'. "
+            "A model that only fails one way may not reveal a robust "
+            "wrongness signature — try more repeats, a higher temperature, "
+            "or a task bank that exercises other failure modes."
+            if _n_fail_total > 0 and len(_fail_types) == 1 else None
+        ),
+    }
+
     # ── 3e: Per-error-type effectiveness ─────────────────────────────────────
     error_type_coverage = defaultdict(lambda: defaultdict(lambda: {"attempted": 0, "recovered": 0}))
     for r in intervention_results:
@@ -3331,7 +3460,16 @@ def phase4_recommend(profile, model_label):
         lines.append(f"  Balanced accuracy: "
                      f"train {hv.get('train_balanced_accuracy')} -> "
                      f"test {hv.get('test_balanced_accuracy')}  (chance 0.5)")
+        if hv.get("n_test_failures", 1) == 0:
+            lines.append("  NOTE: the held-out half contained zero actual "
+                         "failures — the number above cannot distinguish a "
+                         "real signal from luck.")
         lines.append(f"  Verdict: {hv['verdict']}")
+        lines.append("")
+    elif hv.get("ran"):
+        lines.append("HELD-OUT VALIDATION")
+        lines.append("-" * 40)
+        lines.append(f"  Ran, but: {hv.get('verdict', 'nothing selected')}")
         lines.append("")
     elif hv.get("ran") is False:
         lines.append("HELD-OUT VALIDATION")
@@ -3503,7 +3641,7 @@ def phase4_recommend(profile, model_label):
                          f"({bs['direction']}, d={bs['cohens_d']:+.3f}, "
                          f"p_adj={bs['p_adjusted']})")
         else:
-            lines.append("  --> No signal survives correction.")
+            lines.append("  --> No entropy-based signal survives correction.")
             if sc.get("nominally_significant_but_not_surviving"):
                 lines.append(
                     "      " + ", ".join(
@@ -3511,6 +3649,15 @@ def phase4_recommend(profile, model_label):
                     + " cleared p<0.05 alone but not after correcting for "
                       f"{sc['n_signals_tested']} tests. Candidates for a "
                       "pre-registered check, not findings.")
+        sb = sc.get("structural_best")
+        if sb:
+            lines.append(f"  --> Structural signal (not a gate): "
+                         f"{sb['signal']} "
+                         f"({sb['direction']}, d={sb['cohens_d']:+.3f}, "
+                         f"p_adj={sb['p_adjusted']})")
+            lines.append("      Length/thinking-budget signals can reflect "
+                         "task shape or pipeline artifacts rather than "
+                         "wrongness — reported, never shipped as the sole gate.")
         lines.append("")
 
     # Spike location
@@ -3556,6 +3703,17 @@ def phase4_recommend(profile, model_label):
             cm = profile["coverage_matrix"][interv]
             lines.append(f"  {interv:<22} {cm['recovered']:>10} {cm['unique_recovered']:>8}")
     lines.append("")
+
+    # Failure-type mix — a single-type run is flagged before the per-type table
+    ftm = profile.get("failure_type_mix", {})
+    if ftm.get("counts"):
+        lines.append("FAILURE-TYPE MIX")
+        lines.append("-" * 40)
+        for etype, cnt in ftm["counts"].items():
+            lines.append(f"  {etype:<20} {cnt}")
+        if ftm.get("all_same_type") and ftm.get("note"):
+            lines.append(f"  WARNING: {ftm['note']}")
+        lines.append("")
 
     # Per-error-type
     lines.append("PER-ERROR-TYPE EFFECTIVENESS")
@@ -3941,6 +4099,10 @@ def calibrate_model(gguf_path, architect_path=None, n_repeats=2,
 
     profile["model_file"] = os.path.basename(gguf_path)
     profile["config"] = config
+    # Thinking and non-thinking generations have different fingerprints; the
+    # proxy uses this stamp to refuse cross-mode gating and to partition
+    # logged records by mode during reanalysis.
+    profile["generation_mode"] = "thinking" if config.get("thinking") else "nonthinking"
     # Persist exactly what was used, and where each value came from, so a
     # published result can always be audited back to its settings.
     profile["probe_only"] = bool(probe_only)
@@ -4100,6 +4262,15 @@ def main():
                              "card says it always/optionally reasons before answering.")
     thinking_group.add_argument("--no-thinking", dest="thinking", action="store_false",
                         help="Force non-thinking-mode handling")
+    parser.add_argument("--no-think", dest="no_think", action="store_true",
+                        help="Append /no_think to every prompt. Qwen3 dual-mode "
+                             "models honor this soft switch to suppress "
+                             "spontaneous reasoning; other families ignore the "
+                             "token. Prevents a non-thinking calibration from "
+                             "being contaminated by unrequested thinking that "
+                             "eats the max_tokens budget. Different from "
+                             "--no-thinking, which only changes how output is "
+                             "handled.")
     parser.add_argument("--max-tokens", type=int, default=None, metavar="N",
                         help="Override the per-generation max_tokens budget. "
                              "The default is 1200 for non-thinking, 4096 for "
@@ -4112,6 +4283,11 @@ def main():
     if args.gen_timeout:
         sp.set_gen_timeout(args.gen_timeout)
         print(f"[timeout] per-generation budget: {args.gen_timeout:.0f}s", flush=True)
+
+    if getattr(args, "no_think", False):
+        set_no_think(True)
+        print("[prompt] /no_think soft switch will be appended to every prompt",
+              flush=True)
 
     if args.tasks:
         import _custom_tasks

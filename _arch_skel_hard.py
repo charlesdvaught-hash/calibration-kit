@@ -163,14 +163,24 @@ def test_function_code(code, task, tmpdir):
             # Exec-based test: run the check function, pass if no assertion fails
             test_code = (runner + "\n" + expected
                          + f"\ncheck({task['func_name']})\nprint('PASS')\n")
-            r = subprocess.run([sys.executable, "-c", test_code],
-                               capture_output=True, text=True, timeout=30,
-                               cwd=tmpdir)
+            try:
+                r = subprocess.run([sys.executable, "-c", test_code],
+                                   capture_output=True, text=True, timeout=30,
+                                   cwd=tmpdir)
+            except subprocess.TimeoutExpired:
+                # A hung test (e.g. an infinite loop in the generated code)
+                # must fail the test, not crash the whole calibration run.
+                failures.append(f"{task.get('func_name', expr)}: TIMEOUT (30s)")
+                continue
         else:
             test_code = runner + f"\nresult = repr({expr})\nexpected = repr({expected})\nassert result == expected, f'got {{result}}, expected {{expected}}'\nprint('PASS')\n"
-            r = subprocess.run([sys.executable, "-c", test_code],
-                               capture_output=True, text=True, timeout=10,
-                               cwd=tmpdir)
+            try:
+                r = subprocess.run([sys.executable, "-c", test_code],
+                                   capture_output=True, text=True, timeout=10,
+                                   cwd=tmpdir)
+            except subprocess.TimeoutExpired:
+                failures.append(f"{expr}: TIMEOUT (10s)")
+                continue
         if r.returncode == 0:
             passed += 1
         else:

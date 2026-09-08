@@ -245,9 +245,13 @@ class APIEntropyTrajectory:
 
         max_idx = int(max(range(n), key=lambda i: s[i]))
         max_val = s[max_idx]
-        spike_quartile = min(3, max_idx * 4 // n)
-
+        # Quartile boundaries match the quartile_ents chunks below (the last
+        # chunk absorbs the remainder when n is not divisible by 4). Must stay
+        # identical to _calibrate_pipeline so a profile's fitted threshold
+        # compares like with like.
         qsize = max(1, n // 4)
+        spike_quartile = min(3, max_idx // qsize)
+
         quartile_ents = []
         for q in range(4):
             start = q * qsize
@@ -315,7 +319,7 @@ class APIEntropyTrajectory:
             "n_tokens": n_total,
             "n_semantic": n_sem,
             "plateau": plateau,
-            "plateau_start_quartile": min(3, plateau_start * 4 // n) if plateau_start >= 0 else -1,
+            "plateau_start_quartile": min(3, plateau_start // qsize) if plateau_start >= 0 else -1,
             "spike_quartile": spike_quartile,
             "spike_token_idx": max_idx,
             "spike_relative_pos": max_idx / n,
@@ -363,6 +367,37 @@ class APIEntropyTrajectory:
 
         out.update(shape_features(out))
         return out
+
+
+def detect_mode(entropy: Optional[Dict[str, Any]]) -> str:
+    """'thinking' if the generation contained a detected thinking block,
+    else 'nonthinking'.
+
+    The ground truth is what the model emitted, not what the request asked
+    for: a `/no_think` request the model ignores still produced thinking
+    tokens. Detection uses the recorded think boundary/fraction. A thinking
+    generation truncated before its close marker reads as 'nonthinking' —
+    those are degenerate records anyway.
+    """
+    ent = entropy or {}
+    if ent.get("think_boundary") or (ent.get("think_frac") or 0) > 0.02:
+        return "thinking"
+    return "nonthinking"
+
+
+def profile_mode(profile: Optional[Dict[str, Any]]) -> Optional[str]:
+    """The generation mode a profile was calibrated on, or None if the
+    profile predates mode tracking (learned profiles and pipeline profiles
+    both stamp it; anything older is treated as unknown rather than
+    assumed)."""
+    p = profile or {}
+    mode = p.get("generation_mode")
+    if mode in ("thinking", "nonthinking"):
+        return mode
+    cfg = p.get("config") or {}
+    if "thinking" in cfg:
+        return "thinking" if cfg["thinking"] else "nonthinking"
+    return None
 
 
 def from_logprobs(logprobs_content: List[Dict[str, Any]], **kwargs) -> Dict[str, Any]:

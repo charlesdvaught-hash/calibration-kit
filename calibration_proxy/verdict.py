@@ -5,6 +5,8 @@ import os
 import re
 from typing import Any, Dict, List, Optional
 
+from calibration_proxy.feature_extract import detect_mode, profile_mode
+
 
 class VerdictEvaluator:
     """Load a calibration profile and score live generations with it."""
@@ -139,6 +141,19 @@ class VerdictEvaluator:
             return {"verdict": "no_signal",
                     "reason": "no profile loaded",
                     "signal": None}
+
+        # Mode guard: thinking and non-thinking generations have different
+        # fingerprints — a profile calibrated on one mode must not gate the
+        # other. Profiles predating mode tracking (no stamp) apply to both.
+        pm = profile_mode(self.profile)
+        gm = detect_mode(entropy)
+        if pm and pm != gm:
+            return {"verdict": "out_of_scope",
+                    "reason": (f"profile calibrated on {pm}-mode generations; "
+                               f"this generation is {gm}-mode — the fingerprint "
+                               "does not transfer"),
+                    "signal": None,
+                    "scope_note": self._scope_note()}
 
         rule = self._rule()
         if not rule:

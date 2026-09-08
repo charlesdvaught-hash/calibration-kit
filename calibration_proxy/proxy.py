@@ -10,7 +10,7 @@ import aiohttp
 from aiohttp import web
 
 from calibration_proxy.config import ProxyConfig
-from calibration_proxy.feature_extract import from_logprobs
+from calibration_proxy.feature_extract import detect_mode, from_logprobs
 from calibration_proxy.log_store import LogStore
 from calibration_proxy.profile_manager import ProfileManager
 from calibration_proxy.backend_probe import BackendProbe
@@ -392,6 +392,12 @@ class ProxyApp:
             "latency_ms": round((time.time() - start) * 1000, 2),
             "entropy": (final_calibration.get("_entropy") if final_calibration
                         else None),
+            # Thinking vs non-thinking generations have different fingerprints
+            # — tag the mode now so reanalysis never pools them into one
+            # profile. Detected from what the model emitted, not what was
+            # requested.
+            "generation_mode": detect_mode(
+                final_calibration.get("_entropy") if final_calibration else None),
             "verdict": (final_calibration.get("verdict") if final_calibration
                        else None),
             "harness_guess": sniff_info.get("harness_guess"),
@@ -512,6 +518,8 @@ class ProxyApp:
             "top_logprobs": body.get("top_logprobs"),
             "latency_ms": round((time.time() - start) * 1000, 2),
             "entropy": calibration.get("_entropy") if calibration else None,
+            "generation_mode": detect_mode(
+                calibration.get("_entropy") if calibration else None),
             "verdict": calibration.get("verdict") if calibration else None,
             "harness_guess": sniff_info.get("harness_guess"),
             "upstream_backend": (self.info or {}).get("selected_model"),

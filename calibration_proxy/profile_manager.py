@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from calibration_proxy.feature_extract import detect_mode, profile_mode
 from calibration_proxy.log_store import LogStore
 from calibration_proxy.verdict import VerdictEvaluator
 
@@ -275,13 +276,34 @@ class ProfileManager:
     def _refresh(self):
         """Synchronous worker: rebuild candidate and compare to active."""
         try:
+            active = self.active_profile() or {}
             probe_results = self._build_probe_results()
+
+            # Thinking and non-thinking generations have different
+            # fingerprints — never pool them into one profile. The active
+            # profile's declared mode selects which records retrain it; a
+            # profile with no mode stamp learns from the majority mode and
+            # gets stamped so future refreshes stay in-mode.
+            target_mode = profile_mode(active)
+            if target_mode:
+                probe_results = [r for r in probe_results
+                                 if (r.get("generation_mode")
+                                     or detect_mode(r.get("entropy"))) == target_mode]
+            elif probe_results:
+                from collections import Counter
+                modes = Counter(r.get("generation_mode")
+                                or detect_mode(r.get("entropy"))
+                                for r in probe_results)
+                target_mode = modes.most_common(1)[0][0]
+                probe_results = [r for r in probe_results
+                                 if (r.get("generation_mode")
+                                     or detect_mode(r.get("entropy"))) == target_mode]
+
             n = len(probe_results)
             n_fail = sum(1 for r in probe_results if not r["ok"])
             if n < self.min_samples or n_fail < self.min_failures:
                 return
 
-            active = self.active_profile() or {}
             model_label = active.get("model_label") or "live-update"
 
             with contextlib.redirect_stdout(io.StringIO()):
@@ -289,6 +311,10 @@ class ProfileManager:
                 candidate = phase3_analyze(probe_results, [], model_label)
 
             candidate["thinking_markers"] = list(self._thinking_markers_for(candidate))
+            if target_mode:
+                candidate["generation_mode"] = target_mode
+                candidate.setdefault("config", {})["thinking"] = (
+                    target_mode == "thinking")
 
             if self._should_promote(candidate, active):
                 self._promote(candidate)

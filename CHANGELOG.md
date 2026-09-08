@@ -1,5 +1,76 @@
 # Changelog
 
+## 2026.09.07 (audit) — math/grading repairs ported from the public probe
+
+The free `probe.py` was rewritten with stricter statistics; this entry ports
+the fixes that are *correctness* issues, not simplifications, back into the
+pro kit. Nothing was removed — every change is a repair or an addition.
+
+### Fixes
+
+- **`cohens_d` denominator** (`_calibrate_pipeline.py`): pooled around the
+  grand mean instead of pooled within-group SD, which inflated the denominator
+  by the between-group difference and deflated every reported |d|. The bug was
+  strictly conservative — it only ever shrank effect sizes — so published
+  directions and verdicts stand; new runs will report larger, correct values.
+- **`spike_quartile` / `plateau_start_quartile`** (pipeline *and*
+  `calibration_proxy/feature_extract.py`): `idx * 4 // n` disagreed with the
+  `quartile_entropies` chunk boundaries when n wasn't divisible by 4. Both now
+  use `// qsize` so the label matches the chunks the quartile features are
+  computed from. Proxy and pipeline must compute these identically — a fitted
+  threshold compares live proxy features against pipeline-fitted values.
+- **`test_function_code` TimeoutExpired crash** (`_arch_skel_hard.py`):
+  `subprocess.run(timeout=...)` had no `except` — one hung test (an infinite
+  loop in generated code) killed the entire calibration run. Now recorded as a
+  `TIMEOUT` failure.
+- **Unclosed thinking blocks** (`_multifile_assembly.py` `extract_code`):
+  truncated `<think>` output was kept if any leftover line looked like code —
+  but reasoning traces mention `def foo(...)` in prose, so truncated thinking
+  graded as `syntax` instead of `empty_output`. Now salvages only from a clear
+  boundary (code fence or blank line), else returns empty.
+- **`classify_error`** now takes a per-failure majority vote (was: first match
+  on joined failure text, so one stray "expected" could mask several real
+  type_errors) and adds `value_error`, `key_error`, `other` categories.
+
+### Additions
+
+- **Structural-signal gating policy**: `n_tokens`, `n_semantic`, `think_frac`,
+  `think_boundary` can no longer be the sole gate. They remain in the scan,
+  remain eligible inside product/ratio composites with entropy features, are
+  reported as `signal_scan.structural_best` for transparency, and stay
+  available for failure-*type* routing — a budget/length signal may predict
+  *how* a model fails without being evidence *that* it failed.
+- **Composite candidates**: `n_tokens`/`think_frac` × and ÷ entropy features
+  are now generated in `shape_features` and tested under the same BH
+  correction as every other candidate.
+- **Thinking/non-thinking mode separation** (proxy): thinking and
+  non-thinking generations have different fingerprints and are no longer
+  pooled. Every logged record is stamped with `generation_mode` (detected
+  from what the model emitted, not what was requested); `learn` splits a
+  mixed log into one profile per mode; the nightly refresh only relearns
+  from same-mode records; and a profile that knows its mode refuses to gate
+  a generation in the other (`out_of_scope`, "the fingerprint does not
+  transfer"). Profiles without a mode stamp apply to both.
+- **`--no-think` flag**: appends `/no_think` to every prompt (Qwen3 dual-mode
+  soft switch). Distinct from `--no-thinking`, which only changes output
+  handling — without it, a Qwen3 can still spontaneously reason and fill the
+  token budget with thinking, contaminating a "non-thinking" calibration.
+- **`failure_type_mix`** in every profile: the Counter of failure types plus
+  an `all_same_type` warning — a model that only fails one way may not expose
+  a robust wrongness signature.
+- Report additions: structural-signal transparency note in text report, HTML
+  report, and exported playbook; explicit note when a holdout half contained
+  zero actual failures.
+
+### Note on existing artifacts
+
+Profiles generated before this release carry |d| values computed with the
+biased denominator (strictly conservative — real effects looked smaller than
+they were). Regenerate with `calibrate reanalyze --raw <file>.jsonl` on saved
+raws — no GPU needed — to see corrected numbers.
+
+---
+
 ## 2026.09.07 — the product becomes a runtime calibration layer
 
 This release changes what the kit is *for*. It began as an offline profiler

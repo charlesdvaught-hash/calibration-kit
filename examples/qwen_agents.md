@@ -113,3 +113,7 @@ To re-calibrate:
   python _calibrate_pipeline.py --model <your-model.gguf> --architect <arch.gguf>
   python export_playbook.py --profile _calibration_<label>.json --output AgentAnalysis.md
 ```
+
+---
+
+Generated with [Local Model Calibration Kit](https://github.com/charlesdvaught-hash/calibration-kit-public)

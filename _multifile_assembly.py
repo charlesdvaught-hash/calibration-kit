@@ -1595,14 +1595,24 @@ def extract_code(text):
         # Has closing tag — strip everything up to and including it
         text = text[thinking_end + len(_THINK_END):]
     elif text.lstrip().startswith(_THINK_START):
-        # Truncated thinking: opening tag but no closing tag.
-        # The model ran out of tokens during thinking. Strip the thinking
-        # prefix and return whatever is left (likely empty or partial).
-        text = text.lstrip()[len(_THINK_START):]
-        # If there's no code-like content left, return empty
-        if not any(line.strip().startswith(('def ', 'class ', 'import ', 'from '))
-                   for line in text.splitlines()):
-            return ""
+        # Truncated thinking: opening tag but no closing tag. The model ran
+        # out of tokens mid-reasoning. Reasoning traces routinely contain
+        # lines that look like code ("def foo(...)" in prose), so the old
+        # "keep it if any line starts with def/import" check graded a
+        # truncated thinking trace as a syntax error instead of an empty
+        # answer. Instead, salvage only from a clear answer boundary: the
+        # first code fence, or the first blank line. If neither exists,
+        # return empty so the failure classifies as empty_output.
+        rest = text.lstrip()[len(_THINK_START):].lstrip()
+        code_start = rest.find("```")
+        if code_start != -1:
+            text = rest[code_start:]
+        else:
+            blank = rest.find("\n\n")
+            if blank != -1:
+                text = rest[blank + 2:]
+            else:
+                return ""
 
     # Try markdown code block first (most common). Accept any language tag
     # (or none) after the fence -- models sometimes wrap Python in a

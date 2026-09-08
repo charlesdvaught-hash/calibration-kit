@@ -140,7 +140,15 @@ def _shape_features(ent):
     if m:
         out["q1_over_mean"] = q[0] / m
         out["q4_over_mean"] = q[3] / m
-    return out
+    # Prefer the pipeline's full version when importable — it adds trajectory
+    # features and the structural×entropy composites the scan can select,
+    # which this minimal mirror does not compute (a composite gate like
+    # think_frac_x_kl_uniform_mean would otherwise leave the chart blank).
+    try:
+        import _calibrate_pipeline as _cp
+        return _cp.shape_features(ent) or out
+    except Exception:
+        return out
 
 
 def _value(p, signal):
@@ -989,6 +997,16 @@ def render(profile, probes, label):
                      f'<td class="num">{r["p_adjusted"]:.4f}</td>'
                      f'<td>{"yes" if r["survives_correction"] else "no"}</td></tr>')
         h.append('</tbody></table></details>')
+        sb = scan.get("structural_best")
+        if sb:
+            h.append(
+                f'<div class="card"><strong>Structural signal, not a gate: '
+                f'<code>{E(sb["signal"])}</code> ({E(sb["direction"])}, '
+                f'd={sb["cohens_d"]:+.3f}, p_adj={_fmt(sb["p_adjusted"], 4)}).'
+                f'</strong> A length or thinking-budget statistic separated '
+                f'pass from fail, but such signals can reflect task shape or '
+                f'pipeline artifacts rather than wrongness — reported for '
+                f'transparency, never shipped as the sole gate.</div>')
 
     # Signal combination
     cov = profile.get("signal_coverage") or {}

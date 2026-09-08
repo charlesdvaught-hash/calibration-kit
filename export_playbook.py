@@ -535,6 +535,20 @@ def render_entropy_signal(profile: Dict[str, Any], fmt: str) -> str:
                         + ". These are candidates for a pre-registered test on "
                           "a fresh run -- not findings, and not something to "
                           "act on.")
+            structural = scan.get("structural_best")
+            if structural:
+                lines.append("")
+                lines.append(
+                    f"Structural signal (reported, not a gate): "
+                    f"`{structural['signal']}` ({structural['direction']}, "
+                    f"d={structural['cohens_d']:+.3f}, "
+                    f"adjusted p={structural['p_adjusted']:.4f}). "
+                    "Length/thinking-budget statistics can reflect task shape "
+                    "or pipeline artifacts rather than wrongness, so they are "
+                    "never used as the sole gating signal — though they may "
+                    "appear inside product/ratio composites with entropy "
+                    "features, and they remain available for failure-type "
+                    "routing below.")
             lines.append("")
 
     # Sample size caveat
@@ -1396,6 +1410,21 @@ def render_metadata(profile: Dict[str, Any], fmt: str,
     return "\n".join(lines)
 
 
+def render_footer() -> str:
+    """Render the attribution footer.
+
+    This footer travels with every exported AgentAnalysis.md so that when
+    users share their calibration results in posts, issues, or discussions,
+    the tool link is embedded in the output.
+    """
+    lines = []
+    lines.append("---")
+    lines.append("")
+    lines.append("Generated with [Local Model Calibration Kit](https://github.com/charlesdvaught-hash/calibration-kit-public)")
+    lines.append("")
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------------------
 # Main renderer
 # ---------------------------------------------------------------------------
@@ -1428,6 +1457,7 @@ def render_playbook(profile: Dict[str, Any],
 
     sections.append(render_cost_ceiling(profile, fmt))
     sections.append(render_metadata(profile, fmt, arch_profile, arch_fmt, profile_path, arch_path))
+    sections.append(render_footer())
 
     return "\n".join(sections)
 
