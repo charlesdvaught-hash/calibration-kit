@@ -140,7 +140,15 @@ def _shape_features(ent):
     if m:
         out["q1_over_mean"] = q[0] / m
         out["q4_over_mean"] = q[3] / m
-    return out
+    # Prefer the pipeline's full version when importable — it adds trajectory
+    # features and the structural×entropy composites the scan can select,
+    # which this minimal mirror does not compute (a composite gate like
+    # think_frac_x_kl_uniform_mean would otherwise leave the chart blank).
+    try:
+        import _calibrate_pipeline as _cp
+        return _cp.shape_features(ent) or out
+    except Exception:
+        return out
 
 
 def _value(p, signal):
@@ -524,6 +532,185 @@ def build_rule(profile):
     return lines
 
 
+def _op_signal_note(block):
+    """Fold-stability and availability line shared by the three operating points."""
+    bits = []
+    if block.get("signal_chosen_in_folds") is not None and block.get("of_folds"):
+        bits.append(f'Chosen in {block["signal_chosen_in_folds"]} of '
+                    f'{block["of_folds"]} folds')
+    av = block.get("availability")
+    if av == "early":
+        bits.append("readable early in the generation, so a flagged run can be "
+                    "aborted before it finishes")
+    elif av == "final":
+        bits.append("only readable once the generation is complete, so the "
+                    "tokens are already spent when it fires")
+    return "; ".join(bits) if bits else ""
+
+
+def build_operating_points(rr):
+    """The three ways to cut one signal, and what each costs.
+
+    Mirrors the HOW TO USE THIS MODEL'S SIGNAL block in the text report. Every
+    number is the cross-validated one: what the rule does on generations the
+    fold that fitted it never saw.
+    """
+    h = []
+    if not rr:
+        # Profile predates the operating-point analysis; nothing to report.
+        return h
+    h.append('<h2>Where to cut, and what it costs</h2>')
+    if not rr.get("ran"):
+        h.append(f'<p>Not available: {E(str(rr.get("reason", "not run")))}</p>')
+        return h
+    h.append(f'<p>One signal, one curve. What changes is where you cut it and '
+             f'what you do with each side. Fitted and scored across '
+             f'cross-validation folds on {rr["n_unique_generations"]} unique '
+             f'generations ({rr["n_failures"]} failures) — each number is what '
+             f'the rule did on records its own fold never saw. Pick one row; '
+             f'they are three settings of the same dial, not three rules to '
+             f'stack.</p>')
+
+    b = rr.get("bail") or {}
+    if b.get("available"):
+        r, cv = b["rule"], b["cross_validated"]
+        cmp_ = "&le;" if r["flag_when"] == "below" else "&gt;"
+        econ = (b.get("economics") or {}).get("bail") or {}
+        h.append('<div class="card"><strong>Catch wrong</strong> — regenerate '
+                 f'when <code>{E(r["signal"])} {cmp_} {r["threshold"]}</code>. '
+                 f'{_op_signal_note(b)}.')
+        h.append('<div class="tiles">')
+        h.append(f'<div class="tile"><div class="k">Failures caught</div>'
+                 f'<div class="v">{cv["recall"] * 100:.0f}%</div>'
+                 f'<div class="n">of all failing generations</div></div>')
+        h.append(f'<div class="tile"><div class="k">Correct work lost</div>'
+                 f'<div class="v">{cv["fp_rate"] * 100:.0f}%</div>'
+                 f'<div class="n">regenerated needlessly</div></div>')
+        if econ:
+            h.append(f'<div class="tile"><div class="k">Net tokens</div>'
+                     f'<div class="v">{econ["net_tokens_per_1000"]:+,}</div>'
+                     f'<div class="n">per 1000 generations '
+                     f'({econ["net_pct_of_baseline"]:+.1f}%)</div></div>')
+        h.append('</div>')
+        if econ:
+            h.append(f'<p style="margin:10px 0 0;font-size:13px">Per 1000 '
+                     f'generations: {econ["failures_aborted_per_1000"]} doomed '
+                     f'runs aborted early, '
+                     f'{econ["correct_wrongly_aborted_per_1000"]} correct ones '
+                     f'thrown away and regenerated. Token counts are this '
+                     f"run's own.</p>")
+        h.append('</div>')
+    else:
+        h.append(f'<div class="card"><strong>Catch wrong</strong> — not '
+                 f'available: {E(str(b.get("reason", "n/a")))}</div>')
+
+    t = rr.get("trust") or {}
+    if t.get("available"):
+        r, cv = t["rule"], t["cross_validated"]
+        cmp_ = "&le;" if r["trust_when"] == "below" else "&gt;"
+        econ = (t.get("economics") or {}).get("trust") or {}
+        h.append('<div class="card"><strong>Trust right</strong> — ship '
+                 f'untested when <code>{E(r["signal"])} {cmp_} '
+                 f'{r["threshold"]}</code>. {_op_signal_note(t)}.')
+        h.append('<div class="tiles">')
+        h.append(f'<div class="tile"><div class="k">Output covered</div>'
+                 f'<div class="v">{cv["coverage"] * 100:.0f}%</div>'
+                 f'<div class="n">shipped without testing</div></div>')
+        h.append(f'<div class="tile"><div class="k">Purity</div>'
+                 f'<div class="v">{cv["purity"] * 100:.1f}%</div>'
+                 f'<div class="n">of what ships is correct</div></div>')
+        if econ:
+            h.append(f'<div class="tile"><div class="k">Defects shipped</div>'
+                     f'<div class="v">{econ["defects_shipped_per_1000"]}</div>'
+                     f'<div class="n">per 1000 generations</div></div>')
+        h.append('</div>')
+        h.append('<p style="margin:10px 0 0;font-size:13px">This saves test '
+                 'execution, not generation tokens — the generation is already '
+                 'paid for by the time any signal can be read. Worth it when '
+                 'the test suite is expensive or latency matters more than '
+                 'compute. The defect count is the price.</p>')
+        h.append('</div>')
+    else:
+        h.append(f'<div class="card"><strong>Trust right</strong> — not '
+                 f'available: {E(str(t.get("reason", "n/a")))}</div>')
+
+    ts = rr.get("two_sided") or {}
+    if ts.get("available"):
+        r, c = ts["rule"], ts["cross_validated"]
+        sig = E(str(r["signal"]))
+        if r["good_is_high"]:
+            trust_s = f'{sig} &gt; {r["trust_threshold"]}'
+            bail_s = f'{sig} &le; {r["bail_threshold"]}'
+        else:
+            trust_s = f'{sig} &le; {r["bail_threshold"]}'
+            bail_s = f'{sig} &gt; {r["trust_threshold"]}'
+        econ = (ts.get("economics") or {}).get("bail") or {}
+        degenerate = (r["trust_threshold"] == r["bail_threshold"]
+                      or not c.get("band_share"))
+        h.append(f'<div class="card"><strong>Both</strong> — '
+                 + ("one cut point, not two, on "
+                    if degenerate else "two cut points on ")
+                 + f'<code>{E(str(r["signal"]))}</code>. {_op_signal_note(ts)}.')
+        if degenerate:
+            h.append('<p style="margin:8px 0 0">The fit put both cut points at '
+                     'the same value, so there is no undecided band: every '
+                     'generation lands in trust or in bail. That makes this row '
+                     'the same single threshold as the two above, read from '
+                     'both sides — not a third, richer rule.</p>')
+        h.append('<table><thead><tr><th>Zone</th><th>Condition</th>'
+                 '<th>What to do</th><th class="num">Share of output</th>'
+                 '</tr></thead><tbody>')
+        h.append(f'<tr><td>Trust</td><td><code>{trust_s}</code></td>'
+                 f'<td>ship untested — {c["trust_purity"] * 100:.1f}% correct</td>'
+                 f'<td class="num">{c["trust_coverage"] * 100:.0f}%</td></tr>')
+        h.append(f'<tr><td>Band</td><td>between the two</td>'
+                 f'<td>test it — the signal cannot decide</td>'
+                 f'<td class="num">{c["band_share"] * 100:.0f}%</td></tr>')
+        h.append(f'<tr><td>Bail</td><td><code>{bail_s}</code></td>'
+                 f'<td>regenerate — catches {c["bail_recall"] * 100:.0f}% of '
+                 f'all failures</td>'
+                 f'<td class="num">'
+                 f'{max(0.0, 100 - c["trust_coverage"] * 100 - c["band_share"] * 100):.0f}%'
+                 f'</td></tr>')
+        h.append('</tbody></table>')
+        if econ:
+            h.append(f'<p style="margin:6px 0 0;font-size:13px">Net '
+                     f'{econ["net_tokens_per_1000"]:+,} tokens per 1000 '
+                     f'generations from the bail zone '
+                     f'({econ["net_pct_of_baseline"]:+.1f}% of baseline).</p>')
+        h.append(f'<p style="margin:8px 0 0;font-size:13px">'
+                 f'{E(str(ts.get("note", ""))).replace(" -- ", " — ")}</p>')
+        h.append('</div>')
+    elif ts.get("reason"):
+        h.append(f'<div class="card"><strong>Both</strong> — not available: '
+                 f'{E(str(ts["reason"]))}</div>')
+
+    # Best net token balance -- but only worth recommending if it is positive.
+    best = rr.get("best_for_compute")
+    best_net = None
+    if best:
+        best_net = (((rr.get(best) or {}).get("economics") or {})
+                    .get("bail") or {}).get("net_tokens_per_1000")
+    if best and best_net is not None and best_net > 0:
+        h.append(f'<div class="card verdict ok"><strong>For raw compute, use '
+                 f'the {E(str(best))} rule.</strong> Best net token balance on '
+                 f'this run: {best_net:+,} tokens per 1000 generations. The '
+                 f'others buy something else (fewer defects shipped, less '
+                 f'correct work discarded) and may still be the right trade for '
+                 f'your workload.</div>')
+    elif best_net is not None:
+        h.append(f'<div class="card verdict"><strong>No operating point here '
+                 f'pays for itself in tokens.</strong> The best of them still '
+                 f'nets {best_net:+,} tokens per 1000 generations. That is not '
+                 f'a flaw in the rule — this run\'s winning signal is only '
+                 f'readable once a generation is complete, so aborting saves '
+                 f'nothing that was not already spent, while every wrongly '
+                 f'flagged generation pays for a full replacement. Use these '
+                 f'rules to spend less on <em>testing</em>, or to decide what '
+                 f'to ship, not to spend fewer tokens.</div>')
+    return h
+
+
 def build_promise(profile):
     """Leads worth a follow-up run, each with the run that would settle it."""
     ed = profile.get("entropy_direction", {}) or {}
@@ -763,6 +950,10 @@ def render(profile, probes, label):
         h.append(f'<li>{ln}</li>')
     h.append('</ol></div>')
 
+    # Operating points: where to cut the signal, and what each cut costs.
+    for ln in build_operating_points(profile.get("rule_recommendation") or {}):
+        h.append(ln)
+
     # Evidence
     if st.get("usable"):
         h.append(f'<h2>What separates correct from incorrect: '
@@ -806,6 +997,16 @@ def render(profile, probes, label):
                      f'<td class="num">{r["p_adjusted"]:.4f}</td>'
                      f'<td>{"yes" if r["survives_correction"] else "no"}</td></tr>')
         h.append('</tbody></table></details>')
+        sb = scan.get("structural_best")
+        if sb:
+            h.append(
+                f'<div class="card"><strong>Structural signal, not a gate: '
+                f'<code>{E(sb["signal"])}</code> ({E(sb["direction"])}, '
+                f'd={sb["cohens_d"]:+.3f}, p_adj={_fmt(sb["p_adjusted"], 4)}).'
+                f'</strong> A length or thinking-budget statistic separated '
+                f'pass from fail, but such signals can reflect task shape or '
+                f'pipeline artifacts rather than wrongness — reported for '
+                f'transparency, never shipped as the sole gate.</div>')
 
     # Signal combination
     cov = profile.get("signal_coverage") or {}
@@ -848,12 +1049,27 @@ def render(profile, probes, label):
                 + f'<p style="margin:8px 0 0;font-size:13px">p cannot go below '
                   f'{1 / (nt["shuffles"] + 1):.3f} with '
                   f'{nt["shuffles"]} shuffles.</p></div>')
-        stab = chart_stability(cov.get("signal_stability") or [], cov["folds"])
+        stab_rows = cov.get("signal_stability") or []
+        stab = chart_stability(stab_rows, cov["folds"])
         if stab:
             h.append('<h3>Which signals held up</h3>')
             h.append('<p>A signal picked in one or two folds is a fitting '
                      'artefact, not part of this model\'s pattern.</p>')
             h.append(f'<figure><div class="plot">{stab}</div></figure>')
+            best_stab = max((e.get("chosen_in_folds", 0) for e in stab_rows),
+                            default=0)
+            if stab_rows and best_stab * 2 <= cov["folds"]:
+                h.append(
+                    f'<div class="card verdict"><strong>No signal in this '
+                    f'combination was picked in more than {best_stab} of '
+                    f'{cov["folds"]} folds.</strong> The headline recall above '
+                    f'is real — the procedure was scored on held-out records '
+                    f'and it beat the shuffled null — but <em>which</em> '
+                    f'signals it reaches for changes from fold to fold, so the '
+                    f'specific combination below is not the stable part. Where '
+                    f'the two disagree, prefer the single-signal operating '
+                    f'points above: they name one signal and report how often '
+                    f'the folds agreed on it.</div>')
         if cov.get("final_combination"):
             h.append('<details><summary>The combination, as shipped</summary>'
                      '<table><thead><tr><th>Signal</th><th>Flag when</th>'
@@ -881,6 +1097,63 @@ def render(profile, probes, label):
     if et_svg:
         h.append('<h3>Routing by error type</h3>')
         h.append(et_svg)
+
+    # Signal-based failure routing (pre-test)
+    sfr = profile.get("signal_failure_routing") or {}
+    if sfr.get("ran"):
+        h.append('<h3>Signal-based failure routing (pre-test)</h3>')
+        h.append('<p>Which repair to try first, predicted from the generation '
+                 'signal <strong>before</strong> you run tests. The signal '
+                 'tells you what kind of failure to expect, which tells you '
+                 'which intervention to reach for.</p>')
+        split_sig = sfr.get("split_signal", "?")
+        threshold = sfr.get("split_threshold", 0)
+        sep = sfr.get("separation_score", 0)
+        stable = sfr.get("stable", False)
+        h.append(f'<p>Failures split on <code>{E(split_sig)}</code> at '
+                 f'{threshold} (separation {sep:.2f}, '
+                 f'{"stable" if stable else "provisional"}).</p>')
+        rules = sfr.get("routing_rules", [])
+        if rules:
+            h.append('<table><thead><tr><th>Signal condition</th>'
+                     '<th>Predicted failures</th><th>Try first</th>'
+                     '<th>Recovery</th></tr></thead><tbody>')
+            for rule in rules:
+                types = ", ".join(rule.get("predicted_error_types", [])) or "various"
+                h.append(f'<tr><td><code>{E(rule["when"])}</code></td>'
+                         f'<td>{E(types)}</td>'
+                         f'<td><code>{E(rule["recommended_first"])}</code></td>'
+                         f'<td class="num">{rule["recovery_rate"]:.0%} '
+                         f'({rule["recovered"]}/{rule["attempted"]})</td></tr>')
+            h.append('</tbody></table>')
+        for cluster in sfr.get("clusters", []):
+            label = cluster["label"]
+            count = cluster["count"]
+            sig_range = cluster.get("signal_range", [0, 0])
+            sig_mean = cluster.get("signal_mean", 0)
+            dom = ", ".join(f'{t["type"]}({t["count"]})'
+                           for t in cluster.get("dominant_error_types", []))
+            rec_rate = cluster.get("recovery_rate", 0)
+            h.append(f'<details><summary>Cluster: {E(label)} — '
+                     f'{count} failures, {rec_rate:.0%} recovery</summary>'
+                     f'<p>Signal range: {sig_range[0]}–{sig_range[1]} '
+                     f'(mean {sig_mean})<br>'
+                     f'Dominant errors: {E(dom)}</p>'
+                     '<table><thead><tr><th>Intervention</th>'
+                     '<th class="num">Recovered</th><th class="num">Attempted</th>'
+                     '<th class="num">Rate</th></tr></thead><tbody>')
+            for ir in cluster.get("intervention_ranking", []):
+                h.append(f'<tr><td><code>{E(ir["intervention"])}</code></td>'
+                         f'<td class="num">{ir["recovered"]}</td>'
+                         f'<td class="num">{ir["attempted"]}</td>'
+                         f'<td class="num">{ir["rate"]:.0%}</td></tr>')
+            h.append('</tbody></table></details>')
+        note = sfr.get("note", "")
+        if note:
+            h.append(f'<p style="font-size:13px;color:var(--muted)">{E(note)}</p>')
+    elif sfr.get("reason"):
+        h.append('<h3>Signal-based failure routing (pre-test)</h3>')
+        h.append(f'<p>Not available: {E(sfr["reason"])}</p>')
 
     # Promise
     leads = build_promise(profile)

@@ -160,7 +160,83 @@ def describe_config(config):
     lines.append(f"    {'thinking':<{width}} = "
                  f"{str(config.get('thinking', False)):<8} "
                  f"[{prov.get('thinking', 'unknown')}]")
+    if "max_tokens" in config:
+        lines.append(f"    {'max_tokens':<{width}} = "
+                     f"{str(config['max_tokens']):<8} "
+                     f"[{prov.get('max_tokens', 'unknown')}]")
     return "\n".join(lines)
+
+
+# Per-token series captured in the single generation pass, beyond the
+# entropy/phi/margin series that predate them. Each gets the same generic
+# summary treatment in stats(), and each summary field is automatically a
+# tested, multiple-comparison-corrected candidate in scan_signals (which
+# iterates every numeric key in the entropy dict).
+_ONE_PASS_SERIES = (
+    "full_ent",   # full-vocabulary entropy
+    "mass1",      # true probability mass of the argmax token
+    "mass5",      # true mass of top-5
+    "mass20",     # true mass of top-20 (1 - mass20 = tail leak)
+    "tail_mass",  # derived: 1 - mass20
+    "kl_step",    # KL(p_t || p_{t-1})
+    "kl_cent",    # KL(p_t || running centroid)
+    "margin",     # top1 - top2 within the crop (full trajectory, not just first/mean)
+)
+
+
+def _downsample(xs, n=32):
+    """Fixed-length downsample of a per-token series so later analysis questions
+    can be answered by reanalysis instead of another GPU run."""
+    if not xs:
+        return []
+    m = len(xs)
+    if m <= n:
+        return [round(v, 4) for v in xs]
+    step = m / n
+    return [round(sum(xs[int(i * step):max(int((i + 1) * step),
+                                        int(i * step) + 1)])
+                  / max(1, max(int((i + 1) * step), int(i * step) + 1)
+                        - int(i * step)), 4)
+            for i in range(n)]
+
+
+def _series_summary(name, xs):
+    """Generic summary statistics for a per-token series. Every key emitted
+    here becomes a candidate signal: location (first/early windows), level
+    (mean/max/min/std), and shape (slope, early-vs-rest, late-vs-early)."""
+    if not xs:
+        return {f"{name}_{s}": 0 for s in
+                ("mean", "max", "min", "std", "first", "f5_mean", "f10_mean",
+                 "f10_max", "slope", "early_vs_rest", "late_minus_early")}
+    n = len(xs)
+    mean = sum(xs) / n
+    var = sum((v - mean) ** 2 for v in xs) / n
+    first10 = xs[:10]
+    m10 = sum(first10) / len(first10)
+    k = len(first10)
+    if k >= 3:
+        xbar = (k - 1) / 2.0
+        num = sum((i - xbar) * (v - m10) for i, v in enumerate(first10))
+        den = sum((i - xbar) ** 2 for i in range(k))
+        slope = num / den if den else 0.0
+    else:
+        slope = 0.0
+    rest = xs[10:]
+    half = n // 2
+    return {
+        f"{name}_mean": mean,
+        f"{name}_max": max(xs),
+        f"{name}_min": min(xs),
+        f"{name}_std": var ** 0.5,
+        f"{name}_first": xs[0],
+        f"{name}_f5_mean": sum(xs[:5]) / min(5, n),
+        f"{name}_f10_mean": m10,
+        f"{name}_f10_max": max(first10),
+        f"{name}_slope": slope,
+        f"{name}_early_vs_rest": (m10 - sum(rest) / len(rest)) if rest else 0.0,
+        f"{name}_late_minus_early": (
+            sum(xs[half:]) / (n - half) - sum(xs[:half]) / half) if half else 0.0,
+    }
 
 
 # ─── Extended EntropyTrajectory with spike LOCATION ──────────────────────────
@@ -179,9 +255,30 @@ class CalibratedEntropyTrajectory:
       Pass 3: rolling 4-token window plateau detection
     Plus NEW:
       Pass 4: spike location — which quartile of semantic tokens had the max entropy?
+      Pass 5 (one-pass capture expansion): every series below is computed from
+      the same logit vector the processor already receives — no extra
+      generation, no extra model call. Recorded per semantic token:
+        ent       top-20-cropped softmax entropy (existing semantics kept:
+                  the crop isolates true competition between near-tie tokens)
+        full_ent  entropy over the whole vocabulary — tail mass outside the
+                  top-20 is itself a candidate signal
+        top1      top-1 probability within the crop (existing `phi`)
+        margin    top1 - top2 within the crop
+        mass1/5/20  TRUE probability mass of the top-1/5/20 tokens (full
+                  softmax, not crop-renormalized) — the commitment curve;
+                  1 - mass20 is the mass leaking past the crop
+        kl_step   KL(p_t || p_{t-1}) over the union of adjacent top-20
+                  supports — step-to-step belief revision
+        kl_cent   KL(p_t || running mean of previous distributions) —
+                  excursions from the generation's own centroid
+    Structural (blacklisted) tokens keep their own entropy series —
+    uncertainty leaking into formatting is a legitimate candidate too.
     """
-    def __init__(self, blacklist=None):
+    _TOPK = 20
+
+    def __init__(self, blacklist=None, timeout=None, think_marker_ids=None):
         self.bl = blacklist or frozenset()
+        self.deadline = (time.time() + timeout) if timeout else None
         self.structural = []
         self.semantic = []
         self.semantic_token_ids = []  # token ID for each semantic token (for location)
@@ -191,28 +288,143 @@ class CalibratedEntropyTrajectory:
         # related but not the same, and free to record here.
         self.top1 = []
         self.margin = []
+        # One-pass expansion series (all aligned with `semantic`)
+        self.full_ent = []
+        self.mass1 = []
+        self.mass5 = []
+        self.mass20 = []
+        self.kl_step = []
+        self.kl_cent = []
+        # State for the KL series: previous step's cropped support and the
+        # running centroid over cropped distributions.
+        self._prev_idx = None
+        self._prev_p = None
+        self._cent_sum = {}   # token index -> accumulated probability mass
+        self._cent_n = 0
+        # Call index = generated-token index (the processor fires once per
+        # generated token, not on prompt tokens — verified against recorded
+        # runs where n_tokens matches generation length). semantic_pos maps
+        # each semantic entry back to that index so a token-space boundary
+        # (like the end of a thinking block) can split the series correctly.
+        self._pos = 0
+        self.semantic_pos = []
+        # Sampled-token truth, computed in-processor. At call i, tokens[-1]
+        # is the token sampled at step i-1 and the previous call's logit
+        # vector is still on hand — so surprisal = -log p(chosen) and rank
+        # are available without the response `logprobs` field (which would
+        # require logits_all=True at model load on llama.cpp).
+        self._prev_logits = None
+        self._prev_lse = 0.0
+        self.surprisal = []
+        self.rank = []
+        # End-of-thinking marker: token ids for the think-close tag, passed
+        # in by the caller (tokenizer needed to resolve them). When one is
+        # sampled, its generated index is the thinking/answer boundary.
+        self.think_marker_ids = set(think_marker_ids or [])
+        self.think_boundary = None
 
     def __call__(self, tokens, logits):
+        if self.deadline is not None and time.time() > self.deadline:
+            raise sp.GenTimeout("generation exceeded wall-clock budget")
+        self._pos += 1
         import numpy as np
-        top20 = np.sort(logits)[-20:]
+        logits = np.asarray(logits, dtype=np.float64)
+        # Sampled-token bookkeeping for the token chosen at the PREVIOUS
+        # step (tokens[-1] is the last sampled id; on the first call it is
+        # the last prompt token, which has no recorded distribution).
+        if (self._prev_logits is not None and len(tokens)
+                and self._pos >= 2):
+            chosen = int(tokens[-1])
+            if 0 <= chosen < self._prev_logits.shape[0]:
+                lp = float(self._prev_logits[chosen]) - self._prev_lse
+                self.surprisal.append(-lp)
+                self.rank.append(float(
+                    1 + int((self._prev_logits
+                             > self._prev_logits[chosen]).sum())))
+            else:
+                self.surprisal.append(0.0)
+                self.rank.append(0.0)
+            # End-of-thinking marker (id-based, so no text handling).
+            if (self.think_boundary is None and self.think_marker_ids
+                    and chosen in self.think_marker_ids):
+                self.think_boundary = self._pos - 1
+        # Stash this step's distribution for next call's surprisal.
+        self._prev_lse = float(
+            np.log(np.sum(np.exp(logits - np.max(logits)))) + np.max(logits))
+        self._prev_logits = logits
+        k = self._TOPK
+        # Cropped top-20 distribution (existing behaviour, unchanged).
+        top_idx = np.argpartition(logits, -k)[-k:]
+        top_sorted = top_idx[np.argsort(logits[top_idx])]
+        top20 = logits[top_sorted]
         probs = np.exp(top20 - np.max(top20))
         probs = probs / probs.sum()
         ent = float(-np.sum(probs * np.log(probs + 1e-10)))
         token_id = int(np.argmax(logits))
         if token_id in self.bl:
             self.structural.append(ent)
+            return logits
+
+        self.semantic.append(ent)
+        self.semantic_token_ids.append(token_id)
+        self.semantic_pos.append(self._pos - 1)
+        # probs is ascending, so [-1] is top-1 and [-2] is top-2.
+        self.top1.append(float(probs[-1]))
+        self.margin.append(float(probs[-1] - probs[-2]))
+
+        # Full-vocabulary softmax: one exp over the logit vector. ~150k
+        # elements costs microseconds per token and buys true probability
+        # mass (the crop renormalizes, hiding how much leaks to the tail).
+        mx = float(np.max(logits))
+        e = np.exp(logits - mx)
+        total = float(e.sum())
+        if total > 0:
+            p_full = e / total
+            self.full_ent.append(
+                float(-np.sum(p_full * np.log(p_full + 1e-10))))
+            # True mass of the top-k tokens, largest first.
+            c = np.cumsum(p_full[top_sorted[::-1]])
+            self.mass1.append(float(c[0]))
+            self.mass5.append(float(c[4]))
+            self.mass20.append(float(c[k - 1]))
         else:
-            self.semantic.append(ent)
-            self.semantic_token_ids.append(token_id)
-            # probs is ascending (np.sort), so [-1] is top-1 and [-2] is top-2.
-            self.top1.append(float(probs[-1]))
-            self.margin.append(float(probs[-1] - probs[-2]))
+            self.full_ent.append(0.0)
+            self.mass1.append(0.0)
+            self.mass5.append(0.0)
+            self.mass20.append(0.0)
+
+        # KL over the union of adjacent cropped supports. Off-support entries
+        # get a floor probability so the divergence is finite.
+        cur_idx = top_sorted
+        cur_p = probs
+        eps = 1e-10
+        if self._prev_idx is not None:
+            prev = dict(zip(self._prev_idx.tolist(), self._prev_p.tolist()))
+            kl = 0.0
+            for i, p in zip(cur_idx.tolist(), cur_p.tolist()):
+                kl += p * np.log(p / max(prev.get(i, eps), eps))
+            self.kl_step.append(float(kl))
+        else:
+            self.kl_step.append(0.0)
+        if self._cent_n > 0:
+            kl = 0.0
+            for i, p in zip(cur_idx.tolist(), cur_p.tolist()):
+                q = self._cent_sum.get(i, 0.0) / self._cent_n
+                kl += p * np.log(p / max(q, eps))
+            self.kl_cent.append(float(kl))
+        else:
+            self.kl_cent.append(0.0)
+        for i, p in zip(cur_idx.tolist(), cur_p.tolist()):
+            self._cent_sum[i] = self._cent_sum.get(i, 0.0) + p
+        self._cent_n += 1
+        self._prev_idx = cur_idx
+        self._prev_p = cur_p
         return logits
 
     def stats(self):
         s = self.semantic
         if not s:
-            return {
+            empty = {
                 "mean_entropy": 0, "max_entropy": 0, "head_entropy": 0,
                 "tail_entropy": 0, "n_tokens": len(self.structural), "n_semantic": 0,
                 "plateau": False, "spike_quartile": -1, "spike_token_idx": -1,
@@ -224,7 +436,20 @@ class CalibratedEntropyTrajectory:
                 "trajectory_ds": [],
                 "phi_first": 0, "phi_first10_mean": 0, "phi_mean": 0,
                 "margin_first": 0, "margin_mean": 0,
+                "struct_ent_mean": 0, "struct_ent_std": 0,
+                "series_ds": {},
             }
+            for name in _ONE_PASS_SERIES:
+                empty.update(_series_summary(name, []))
+            empty["think_boundary"] = 0
+            empty["think_frac"] = 0.0
+            for name in ("ent", "phi", "margin", "kl_step", "kl_cent",
+                         "full_ent"):
+                empty[f"think_{name}_mean"] = 0
+                empty[f"think_{name}_std"] = 0
+                empty[f"answer_{name}_mean"] = 0
+                empty[f"answer_{name}_std"] = 0
+            return empty
         n = len(s)
         q1 = max(1, n // 4)
 
@@ -246,10 +471,13 @@ class CalibratedEntropyTrajectory:
 
         # Pass 4: spike location
         max_idx = int(max(range(n), key=lambda i: s[i]))
-        spike_quartile = min(3, max_idx * 4 // n)  # 0=head, 1=mid-early, 2=mid-late, 3=tail
+        # Quartile chunk size must match the quartile_ents boundaries below:
+        # `max_idx // qsize` keeps the label consistent with the actual chunks
+        # when n is not divisible by 4 (the last chunk absorbs the remainder).
+        qsize = max(1, n // 4)
+        spike_quartile = min(3, max_idx // qsize)  # 0=head, 1=mid-early, 2=mid-late, 3=tail
 
         # Per-quartile averages
-        qsize = max(1, n // 4)
         quartile_ents = []
         for q in range(4):
             start = q * qsize
@@ -303,7 +531,14 @@ class CalibratedEntropyTrajectory:
         else:
             trajectory_ds = [round(v, 4) for v in s]
 
-        return {
+        # Structural (blacklisted) token entropy — uncertainty leaking into
+        # punctuation/formatting is a legitimate candidate signal.
+        st = self.structural
+        struct_ent_mean = _mean(st)
+        struct_ent_std = (sum((v - struct_ent_mean) ** 2 for v in st)
+                          / len(st)) ** 0.5 if st else 0.0
+
+        out = {
             "mean_entropy": sum(s) / n,
             "max_entropy": mx,
             "first_token_entropy": s[0],
@@ -325,17 +560,74 @@ class CalibratedEntropyTrajectory:
             "phi_mean": _mean(self.top1),
             "margin_first": self.margin[0] if self.margin else 0.0,
             "margin_mean": _mean(self.margin),
+            "struct_ent_mean": struct_ent_mean,
+            "struct_ent_std": struct_ent_std,
             "head_entropy": sum(s[:q1]) / q1,
             "tail_entropy": sum(s[-q1:]) / q1 if n > q1 else sum(s) / n,
             "n_tokens": n + len(self.structural),
             "n_semantic": n,
             "plateau": plateau,
-            "plateau_start_quartile": min(3, plateau_start * 4 // n) if plateau_start >= 0 else -1,
+            "plateau_start_quartile": min(3, plateau_start // qsize) if plateau_start >= 0 else -1,
             "spike_quartile": spike_quartile,           # 0=head, 3=tail
             "spike_token_idx": max_idx,
             "spike_relative_pos": max_idx / n,           # 0.0=head, 1.0=tail
             "quartile_entropies": [round(q, 4) for q in quartile_ents],
         }
+
+        # One-pass series: each gets the generic summary (every field is a
+        # tested candidate) and a 32-point downsample persisted in the raw
+        # record so statistics invented later cost no GPU time.
+        import math
+        tail_mass = [1.0 - v for v in self.mass20]
+        series = {
+            "full_ent": self.full_ent,
+            "mass1": self.mass1,
+            "mass5": self.mass5,
+            "mass20": self.mass20,
+            "tail_mass": tail_mass,
+            "kl_step": self.kl_step,
+            "kl_cent": self.kl_cent,
+            "margin": self.margin,
+            # KL against the uniform over the crop is log(k) - H: derivable
+            # from the recorded entropy series, stored so the scanner sees it.
+            "kl_uniform": [math.log(self._TOPK) - v for v in s],
+            # Sampled-token truth (from the previous step's stored logits).
+            "surprisal": self.surprisal,
+            "rank": self.rank,
+        }
+        out["series_ds"] = {k: _downsample(v) for k, v in series.items()}
+        for name, xs in series.items():
+            out.update(_series_summary(name, xs))
+
+        # Thinking-phase split (EAT). When the run produced a think-close
+        # boundary, every series is summarised separately over the thinking
+        # region and the answer region — pooling the two phases averages
+        # away the very structure a per-model signature may live in.
+        think_boundary = self.think_boundary
+        out["think_boundary"] = think_boundary if think_boundary else 0
+        out["think_frac"] = (think_boundary / max(self._pos, 1)
+                             if think_boundary else 0.0)
+        if think_boundary:
+            # Number of semantic entries whose generated-token index falls
+            # before the boundary (positions are 0-based generated indices).
+            bidx = sum(1 for p in self.semantic_pos if p < think_boundary)
+            phase_series = {"ent": s, "phi": self.top1, "margin": self.margin,
+                            "kl_step": self.kl_step, "kl_cent": self.kl_cent,
+                            "full_ent": self.full_ent}
+            for name, xs in phase_series.items():
+                think_xs = xs[:bidx]
+                ans_xs = xs[bidx:]
+                out[f"think_{name}_mean"] = _mean(think_xs)
+                out[f"think_{name}_std"] = (
+                    (sum((v - out[f"think_{name}_mean"]) ** 2
+                         for v in think_xs) / len(think_xs)) ** 0.5
+                    if think_xs else 0.0)
+                out[f"answer_{name}_mean"] = _mean(ans_xs)
+                out[f"answer_{name}_std"] = (
+                    (sum((v - out[f"answer_{name}_mean"]) ** 2
+                         for v in ans_xs) / len(ans_xs)) ** 0.5
+                    if ans_xs else 0.0)
+        return out
 
 
 # ─── Generation with extended entropy capture ────────────────────────────────
@@ -345,13 +637,30 @@ _current_blacklist = None
 def gen_calibrated(llm, user, preset, sys_prompt, max_tokens=1200, is_thinking=False):
     """Generate with full entropy trajectory including spike location.
     Handles thinking models by using a larger max_tokens budget."""
+    if max_tokens is None:
+        max_tokens = 4096 if is_thinking else 1200
     if is_thinking:
         max_tokens = max(max_tokens, 4096)
+    if _NO_THINK:
+        user = user + "\n/no_think"
     p = (f"<|im_start|>system\n{sys_prompt}<|im_end|>\n"
          f"<|im_start|>user\n{user}<|im_end|>\n"
          f"<|im_start|>assistant\n")
     stop_local = ["<|im_end|>", "<|eot_id|>", "<end_of_turn>", "<|end|>", "</s>"]
-    collector = CalibratedEntropyTrajectory(_current_blacklist)
+    think_ids = None
+    try:
+        ids = llm.tokenize("\u003c\u002fthink\u003e".encode("utf-8"),
+                           add_bos=False)
+        # Only trust a single-token marker: if the tag is not a special
+        # token, tokenize() returns several ordinary ids and any one of
+        # them appearing mid-generation would set a bogus boundary.
+        if len(ids) == 1:
+            think_ids = set(ids)
+    except Exception:
+        think_ids = None
+    collector = CalibratedEntropyTrajectory(_current_blacklist,
+                                            timeout=sp._GEN_TIMEOUT_S,
+                                            think_marker_ids=think_ids)
     kwargs = {
         "max_tokens": max_tokens,
         "temperature": preset["temp"],
@@ -369,10 +678,21 @@ def gen_calibrated(llm, user, preset, sys_prompt, max_tokens=1200, is_thinking=F
         kwargs["presence_penalty"] = preset["presence_penalty"]
     t0 = time.time()
     try:
-        r = llm.create_completion(p, **kwargs)
-    except Exception:
-        kwargs.pop("presence_penalty", None)
-        r = llm.create_completion(p, **kwargs)
+        try:
+            r = llm.create_completion(p, **kwargs)
+        except sp.GenTimeout:
+            raise
+        except Exception:
+            kwargs.pop("presence_penalty", None)
+            r = llm.create_completion(p, **kwargs)
+    except sp.GenTimeout:
+        elapsed = time.time() - t0
+        print(f"    [timeout] generation aborted after {elapsed:.0f}s "
+              f"(budget {sp._GEN_TIMEOUT_S:.0f}s) — scored as a failed generation",
+              flush=True)
+        stats = collector.stats()
+        stats["timed_out"] = True
+        return "", stats, elapsed
     elapsed = time.time() - t0
     text = r["choices"][0]["text"]
     stats = collector.stats()
@@ -392,13 +712,71 @@ def gen_architect_calibrated(llm, user, preset, is_thinking=False):
 # (wiring), hard tasks are single-function (algorithmic). Both types produce
 # different failure modes.
 
+_CUSTOM_TASKS = None      # list of validated custom task dicts, or None
+_CUSTOM_TASKS_EXTEND = False  # True = mix custom tasks with the built-in bank
+_TASK_SOURCE = None       # provenance record for the profile
+_NO_THINK = False         # True = append "/no_think" to every prompt
+
+
+def set_no_think(on=False):
+    """Append "/no_think" to every user prompt.
+
+    Qwen3 dual-mode models honor the /no_think soft switch in the prompt to
+    suppress spontaneous reasoning; without it, a "non-thinking" calibration
+    can silently fill its max_tokens budget with unrequested thinking and
+    produce no code at all (a contaminated run — see the discarded Qwen3-8B
+    non-thinking probe). Other model families ignore the token. This is a
+    generation switch, separate from the --thinking flag which only changes
+    how output is handled."""
+    global _NO_THINK
+    _NO_THINK = bool(on)
+
+
+def set_task_source(path=None, extend=False):
+    """Point the calibration at a buyer's own task file.
+
+    The file is validated AND proven (every reference implementation is run
+    against its own tests) at load time — a task file with wrong expected
+    values is refused here, not after hours of GPU time. Provenance is
+    recorded so results from different task sets are never silently compared.
+    """
+    global _CUSTOM_TASKS, _CUSTOM_TASKS_EXTEND, _TASK_SOURCE
+    if path is None:
+        _CUSTOM_TASKS, _CUSTOM_TASKS_EXTEND, _TASK_SOURCE = None, False, None
+        return
+    import hashlib
+    import _custom_tasks
+    with open(path, "rb") as f:
+        digest = hashlib.sha256(f.read()).hexdigest()[:16]
+    tasks = _custom_tasks.load_task_file(path)
+    builtin_ids = {t["id"] for t in m.TASKS} | {t["id"] for t in h.HARD_TASKS}
+    collisions = builtin_ids & {t["id"] for t in tasks}
+    if extend and collisions:
+        raise _custom_tasks.TaskFileError(
+            f"task id(s) collide with the built-in bank: "
+            f"{sorted(collisions)}. Rename them — a shared id would mix two "
+            f"different tasks' results in reports and checkpoints.")
+    _CUSTOM_TASKS = tasks
+    _CUSTOM_TASKS_EXTEND = extend
+    _TASK_SOURCE = {
+        "custom_tasks_file": os.path.basename(path),
+        "custom_tasks_sha256": digest,
+        "custom_tasks_count": len(tasks),
+        "mode": "extend" if extend else "replace",
+    }
+
+
 def unified_tasks():
     """Return a list of (task_dict, task_type) where task_type is 'assembly' or 'function'."""
     tasks = []
-    for t in m.TASKS:
-        tasks.append((t, "assembly"))
-    for t in h.HARD_TASKS:
-        tasks.append((t, "function"))
+    if _CUSTOM_TASKS is None or _CUSTOM_TASKS_EXTEND:
+        for t in m.TASKS:
+            tasks.append((t, "assembly"))
+        for t in h.HARD_TASKS:
+            tasks.append((t, "function"))
+    if _CUSTOM_TASKS is not None:
+        for t in _CUSTOM_TASKS:
+            tasks.append((t, "function"))
     return tasks
 
 
@@ -539,34 +917,53 @@ def build_decomposed_prompt(task, task_type, decomp):
 # ─── Error type classification ───────────────────────────────────────────────
 
 def classify_error(failures, code):
-    """Classify the error type from test failures and code structure.
-    Returns one of: syntax, name_error, type_error, index_error, assertion, 
-                     structural, logic, timeout, empty_output, other"""
+    """Classify the dominant error type from test failures and code structure.
+
+    Returns one of: syntax, name_error, type_error, index_error, value_error,
+                    key_error, assertion, structural, timeout, empty_output,
+                    logic, other
+
+    Each failing test is classified on its own and the majority wins. The old
+    approach — first match anywhere in the joined failure text — let one stray
+    word ('expected' in one test's output) drown out several type_errors, which
+    then fed a wrong error_type into routing statistics downstream."""
+    from collections import Counter
     if not code or len(code.strip()) < 10:
         return "empty_output"
     try:
         ast.parse(code)
     except SyntaxError:
         return "syntax"
-    fail_text = " ".join(failures).lower()
-    if "nameerror" in fail_text or "name" in fail_text and "not defined" in fail_text:
-        return "name_error"
-    if "typeerror" in fail_text:
-        return "type_error"
-    if "indexerror" in fail_text:
-        return "index_error"
-    if "timeout" in fail_text:
-        return "timeout"
-    if "assert" in fail_text or "expected" in fail_text:
-        return "assertion"
-    # Check for structural issues: missing return, missing import
-    if "importerror" in fail_text or "modulenotfound" in fail_text:
-        return "structural"
-    if "attributeerror" in fail_text:
-        return "structural"
-    if "valueerror" in fail_text or "keyerror" in fail_text:
+    if not failures:
         return "logic"
-    return "logic"
+    counts = Counter()
+    for f in failures:
+        text = str(f).lower()
+        if "timeout" in text:
+            counts["timeout"] += 1
+        elif "syntaxerror" in text:
+            counts["syntax"] += 1
+        elif "nameerror" in text or ("name" in text and "not defined" in text):
+            counts["name_error"] += 1
+        elif "typeerror" in text:
+            counts["type_error"] += 1
+        elif "indexerror" in text:
+            counts["index_error"] += 1
+        elif "valueerror" in text:
+            counts["value_error"] += 1
+        elif "keyerror" in text:
+            counts["key_error"] += 1
+        elif "importerror" in text or "modulenotfound" in text:
+            counts["structural"] += 1
+        elif "attributeerror" in text:
+            counts["structural"] += 1
+        elif "assertionerror" in text or "assert" in text or "expected" in text:
+            counts["assertion"] += 1
+        elif "traceback" in text:
+            counts["other"] += 1
+        else:
+            counts["logic"] += 1
+    return counts.most_common(1)[0][0]
 
 
 # ─── Phase 1: Probe ──────────────────────────────────────────────────────────
@@ -599,9 +996,10 @@ def phase1_probe(coder_llm, coder_config, n_repeats=2, ck=None):
             print(f"  Probe: {task['id']} ({task_type}) r{rep}...", end="", flush=True)
             _unit_t0 = time.time()
             prompt = build_initial_prompt(task, task_type)
+            _mt = coder_config.get("max_tokens")
             text, ent_stats, elapsed = gen_calibrated(
                 coder_llm, prompt, coder_config["preset"], m.CODER_SYS,
-                is_thinking=is_thinking)
+                max_tokens=_mt, is_thinking=is_thinking)
             code = m.extract_code(text)
             with tempfile.TemporaryDirectory() as td:
                 passed, total, failures, raw_output = run_tests(
@@ -651,6 +1049,10 @@ INTERVENTIONS = [
     "decompose",         # architect breaks into steps
 ]
 
+# Interventions that cannot run without an architect model loaded.
+ARCH_INTERVENTIONS = {"arch_design", "arch_trace_short", "arch_trace_long",
+                      "decompose"}
+
 def phase2_interventions(coder_llm, coder_config, arch_llm, arch_config, failures,
                          ck=None):
     """Try every intervention on every failure. Returns list of intervention records.
@@ -683,7 +1085,9 @@ def phase2_interventions(coder_llm, coder_config, arch_llm, arch_config, failure
               f"({fail['passed']}/{fail['total']}, {fail['error_type']})", flush=True)
 
         for intervention in INTERVENTIONS:
-            if intervention.startswith("arch_") and arch_llm is None:
+            # decompose is architect-driven too — the arch_ prefix check used
+            # to miss it and crash on a None architect every failure.
+            if intervention in ARCH_INTERVENTIONS and arch_llm is None:
                 print(f"    {intervention}: SKIP (no architect)", flush=True)
                 continue
 
@@ -754,6 +1158,7 @@ def run_intervention(intervention, coder_llm, coder_config, arch_llm, arch_prese
                      task, task_type, fail, coder_is_thinking, arch_is_thinking):
     """Run one intervention. Returns (passed, total, entropy_stats, elapsed, n_calls)."""
     preset = coder_config["preset"]
+    _mt = coder_config.get("max_tokens")
     n_calls = 0
     t0 = time.time()
 
@@ -761,7 +1166,7 @@ def run_intervention(intervention, coder_llm, coder_config, arch_llm, arch_prese
         prompt = build_test_retry_prompt(task, task_type, fail["code"],
                                          fail["failures"], fail["raw_output"])
         text, ent, _ = gen_calibrated(coder_llm, prompt, preset, m.CODER_SYS,
-                                      is_thinking=coder_is_thinking)
+                                      max_tokens=_mt, is_thinking=coder_is_thinking)
         n_calls = 1
 
     elif intervention == "temp_retry":
@@ -769,7 +1174,7 @@ def run_intervention(intervention, coder_llm, coder_config, arch_llm, arch_prese
         retry_preset["temp"] = coder_config["retry_temps"][1] if len(coder_config["retry_temps"]) > 1 else 0.3
         prompt = build_initial_prompt(task, task_type)
         text, ent, _ = gen_calibrated(coder_llm, prompt, retry_preset, m.CODER_SYS,
-                                      is_thinking=coder_is_thinking)
+                                      max_tokens=_mt, is_thinking=coder_is_thinking)
         n_calls = 1
 
     elif intervention == "skeleton_fill":
@@ -777,11 +1182,11 @@ def run_intervention(intervention, coder_llm, coder_config, arch_llm, arch_prese
         retry_preset = dict(preset)
         retry_preset["temp"] = coder_config["retry_temps"][1] if len(coder_config["retry_temps"]) > 1 else 0.3
         skel_text, skel_ent, _ = gen_calibrated(coder_llm, skel_prompt, retry_preset,
-                                                m.CODER_SYS, is_thinking=coder_is_thinking)
+                                                m.CODER_SYS, max_tokens=_mt, is_thinking=coder_is_thinking)
         skeleton = m.extract_code(skel_text)
         fill_prompt = build_skeleton_fill_prompt(task, task_type, skeleton)
         text, ent, _ = gen_calibrated(coder_llm, fill_prompt, preset, m.CODER_SYS,
-                                      is_thinking=coder_is_thinking)
+                                      max_tokens=_mt, is_thinking=coder_is_thinking)
         n_calls = 2
 
     elif intervention == "arch_design":
@@ -790,7 +1195,7 @@ def run_intervention(intervention, coder_llm, coder_config, arch_llm, arch_prese
             arch_llm, arch_prompt, arch_preset, is_thinking=arch_is_thinking)
         coder_prompt = build_coder_from_arch_design(task, task_type, arch_text)
         text, ent, _ = gen_calibrated(coder_llm, coder_prompt, preset, m.CODER_SYS,
-                                      is_thinking=coder_is_thinking)
+                                      max_tokens=_mt, is_thinking=coder_is_thinking)
         n_calls = 2
 
     elif intervention == "arch_trace_short":
@@ -799,7 +1204,7 @@ def run_intervention(intervention, coder_llm, coder_config, arch_llm, arch_prese
             arch_llm, arch_prompt, arch_preset, is_thinking=arch_is_thinking)
         coder_prompt = build_coder_from_arch_trace(task, task_type, arch_text, tail_tokens=50)
         text, ent, _ = gen_calibrated(coder_llm, coder_prompt, preset, m.CODER_SYS,
-                                      is_thinking=coder_is_thinking)
+                                      max_tokens=_mt, is_thinking=coder_is_thinking)
         n_calls = 2
 
     elif intervention == "arch_trace_long":
@@ -808,7 +1213,7 @@ def run_intervention(intervention, coder_llm, coder_config, arch_llm, arch_prese
             arch_llm, arch_prompt, arch_preset, is_thinking=arch_is_thinking)
         coder_prompt = build_coder_from_arch_trace(task, task_type, arch_text, tail_tokens=400)
         text, ent, _ = gen_calibrated(coder_llm, coder_prompt, preset, m.CODER_SYS,
-                                      is_thinking=coder_is_thinking)
+                                      max_tokens=_mt, is_thinking=coder_is_thinking)
         n_calls = 2
 
     elif intervention == "decompose":
@@ -817,7 +1222,7 @@ def run_intervention(intervention, coder_llm, coder_config, arch_llm, arch_prese
             arch_llm, arch_prompt, arch_preset, is_thinking=arch_is_thinking)
         coder_prompt = build_decomposed_prompt(task, task_type, arch_text)
         text, ent, _ = gen_calibrated(coder_llm, coder_prompt, preset, m.CODER_SYS,
-                                      is_thinking=coder_is_thinking)
+                                      max_tokens=_mt, is_thinking=coder_is_thinking)
         n_calls = 2
 
     else:
@@ -845,6 +1250,19 @@ PERM_SEED = 20260904
 ALPHA = 0.05
 # Minimum relative separation to bother calling a direction, independent of p.
 MIN_SEPARATION = 0.08
+
+# Structural / behavioral / length signals may correlate with failure but are
+# not wrongness signatures: a high n_tokens or think_frac can mean "the task
+# was long" or "the thinking budget was cut off", which are pipeline and
+# budget artifacts rather than evidence the code is wrong. They stay in the
+# scan table (and may appear inside product/ratio composites with real
+# entropy features), they are reported as structural_best for transparency,
+# and they remain usable in signal_failure_routing (splitting failure MODES
+# is a different job than gating on correctness) -- but they are never
+# shipped as the sole gating signal.
+NON_ENTROPY_BEHAVIORAL = frozenset([
+    "n_tokens", "n_semantic", "think_frac", "think_boundary",
+])
 
 
 def permutation_p(group_a, group_b, iters=PERM_ITERS, seed=PERM_SEED):
@@ -876,17 +1294,27 @@ _MDE_CONST = 2.80
 
 
 def cohens_d(group_a, group_b):
-    """Standardised mean difference. 0.2 small, 0.5 medium, 0.8 large."""
+    """Standardised mean difference. 0.2 small, 0.5 medium, 0.8 large.
+
+    Pooled within-group SD: each group's variance is taken around its OWN
+    mean, then pooled. Pooling around the grand mean instead would inflate
+    the denominator by the between-group difference -- the larger the real
+    effect, the more the measured d would be deflated, so the bug would be
+    invisible precisely when a signal is strongest."""
     n_a, n_b = len(group_a), len(group_b)
     if n_a < 2 or n_b < 2:
         return 0.0
-    pooled = group_a + group_b
-    mean = sum(pooled) / len(pooled)
-    var = sum((x - mean) ** 2 for x in pooled) / len(pooled)
-    sd = var ** 0.5
+    mean_a = sum(group_a) / n_a
+    mean_b = sum(group_b) / n_b
+    var_a = sum((x - mean_a) ** 2 for x in group_a) / (n_a - 1)
+    var_b = sum((x - mean_b) ** 2 for x in group_b) / (n_b - 1)
+    if n_a + n_b - 2 <= 0:
+        return 0.0
+    pooled_var = ((n_a - 1) * var_a + (n_b - 1) * var_b) / (n_a + n_b - 2)
+    sd = pooled_var ** 0.5
     if sd == 0:
         return 0.0
-    return (sum(group_a) / n_a - sum(group_b) / n_b) / sd
+    return (mean_a - mean_b) / sd
 
 
 def min_detectable_effect(n_ok, n_fail):
@@ -1027,6 +1455,24 @@ def shape_features(ent):
         out["spike_height"] = (max(t) - base) / sd_t if sd_t > 1e-9 else 0.0
         out["late_vs_early_half"] = (sum(t[n_t // 2:]) / (n_t - n_t // 2)
                                      - sum(t[:n_t // 2]) / (n_t // 2))
+
+    # Composite structural/entropy candidates: structural and length features
+    # are never eligible as the sole gate (see NON_ENTROPY_BEHAVIORAL), but a
+    # product or ratio with an entropy feature may still separate pass from
+    # fail, so they are tested under the same correction as everything else.
+    # The entropy side is read from `out` first so quartile features (q3 etc.)
+    # computed above are usable inputs.
+    for s in ("n_tokens", "think_frac"):
+        sv = out.get(s) if isinstance(out.get(s), (int, float)) else ent.get(s)
+        if not isinstance(sv, (int, float)):
+            continue
+        for e in ("mean_entropy", "q3", "full_ent_mean",
+                  "tail_mass_mean", "kl_uniform_mean"):
+            ev = out.get(e) if isinstance(out.get(e), (int, float)) else ent.get(e)
+            if not isinstance(ev, (int, float)):
+                continue
+            out[f"{s}_x_{e}"] = sv * ev
+            out[f"{s}_div_{e}"] = sv / (ev + 1e-9)
     return out
 
 
@@ -1169,7 +1615,7 @@ def holdout_validate(probe_results):
                        f"failures; raise --repeats."),
         }
 
-    rows, best = scan_signals(train)
+    rows, best, _structural = scan_signals(train)
     if not best:
         return {
             "ran": True,
@@ -1230,6 +1676,185 @@ def holdout_validate(probe_results):
             "the held-out number as a direction, not a precise estimate."
         ),
     }
+
+
+def task_holdout_validate(probe_results, seed=20260904, test_frac=0.3,
+                          overall_best=None):
+    """Like holdout_validate, but the split is by TASK, not by record.
+
+    The record-level split answers "does the signal separate new
+    generations". It cannot answer "does it separate generations of tasks
+    the calibration never saw" — a record-level test set can contain
+    generations of the same task as the training set, so a signal that is
+    really detecting task identity passes while being useless on a new
+    task. Buyers run this on tasks the bank never contained; the honest
+    check is to hold out whole tasks.
+
+    Same procedure as holdout_validate: scan and select on training tasks,
+    fit the threshold there, score on tasks that played no part in either
+    decision. Needs several distinct FAILING tasks — a model that fails on
+    three tasks cannot demonstrate task-level transfer, and the function
+    says so rather than fitting a number to four data points."""
+    import random as _random
+    usable = [r for r in probe_results
+              if r.get("entropy", {}).get("n_semantic", 0) > 5]
+    by_task = {}
+    for r in usable:
+        by_task.setdefault(r.get("task_id", "?"), []).append(r)
+    fail_tasks = sorted(t for t, rs in by_task.items()
+                        if any(not r["ok"] for r in rs))
+    ok_tasks = sorted(t for t, rs in by_task.items()
+                      if all(r["ok"] for r in rs))
+    rng = _random.Random(seed)
+    rng.shuffle(fail_tasks)
+    rng.shuffle(ok_tasks)
+    n_ft_test = int(round(len(fail_tasks) * test_frac))
+    n_ot_test = int(round(len(ok_tasks) * test_frac))
+    test_tasks = set(fail_tasks[:n_ft_test] + ok_tasks[:n_ot_test])
+    train = [r for t, rs in by_task.items() if t not in test_tasks
+             for r in rs]
+    test = [r for t, rs in by_task.items() if t in test_tasks
+            for r in rs]
+    n_tr_f = sum(1 for r in train if not r["ok"])
+    n_te_f = sum(1 for r in test if not r["ok"])
+    n_te_ft = len([t for t in test_tasks
+                   if any(not r["ok"] for r in by_task[t])])
+    base = {
+        "ran": True,
+        "n_tasks": len(by_task), "n_fail_tasks": len(fail_tasks),
+        "n_test_tasks": len(test_tasks), "n_test_fail_tasks": n_te_ft,
+        "n_train_failures": n_tr_f, "n_test_failures": n_te_f,
+    }
+
+    # Repeated task-grouped splits for the signal the FULL run selected.
+    # One random split is a coin flip with ~10 failing tasks; repeating it
+    # estimates how often the discovered signal still separates unseen
+    # tasks. Caveat recorded in the note: the signal was chosen on all the
+    # data, so this estimates transfer of a known signal, not unbiased
+    # selection — the strict path below still answers the harder question.
+    transfer = None
+    if overall_best and overall_best.get("signal"):
+        sig = overall_best["signal"]
+        direction = overall_best.get("direction") or "high=bad"
+        scores = []
+        import random as _r2, statistics as _st
+        rr = _r2.Random(seed + 7)
+        order = sorted(by_task)
+        for _ in range(300):
+            rr.shuffle(order)
+            te_set = set(order[:max(4, int(round(len(order) * test_frac)))])
+            tr = [x for t in order if t not in te_set for x in by_task[t]]
+            te = [x for t in order if t in te_set for x in by_task[t]]
+            tr_ok = [x["entropy"][sig] for x in tr
+                     if x["ok"] and sig in x["entropy"]]
+            tr_bad = [x["entropy"][sig] for x in tr
+                      if not x["ok"] and sig in x["entropy"]]
+            te_ok = [x["entropy"][sig] for x in te
+                     if x["ok"] and sig in x["entropy"]]
+            te_bad = [x["entropy"][sig] for x in te
+                      if not x["ok"] and sig in x["entropy"]]
+            if len(tr_bad) < 3 or not te_bad or len(te_ok) < 2:
+                continue
+            thr = (_st.mean(tr_ok) + _st.mean(tr_bad)) / 2
+            if direction == "high=bad":
+                tpr = sum(1 for v in te_bad if v > thr) / len(te_bad)
+                tnr = sum(1 for v in te_ok if v <= thr) / len(te_ok)
+            else:
+                tpr = sum(1 for v in te_ok if v > thr) / len(te_ok)
+                tnr = sum(1 for v in te_bad if v <= thr) / len(te_bad)
+            scores.append((tpr + tnr) / 2)
+        if scores:
+            scores.sort()
+            transfer = {
+                "signal": sig, "direction": direction,
+                "n_splits": len(scores),
+                "mean_balanced_accuracy": round(_st.mean(scores), 3),
+                "p5": round(scores[int(0.05 * len(scores))], 3),
+                "p95": round(scores[min(len(scores) - 1,
+                                        int(0.95 * len(scores)))], 3),
+                "frac_above_chance": round(
+                    sum(s > 0.5 for s in scores) / len(scores), 2),
+            }
+
+    if len(fail_tasks) < 6 or n_tr_f < 5 or n_te_f < 2 or len(test) < 8:
+        out = dict(base)
+        out.update({
+            "ran": False,
+            "reason": (f"task-level selection needs several distinct failing "
+                       f"tasks (this run has {len(fail_tasks)} failing tasks "
+                       f"out of {len(by_task)}). Task-transfer cannot be "
+                       f"demonstrated at this scale — treat any usable "
+                       f"signal as proven for THIS bank only."),
+        })
+        if transfer:
+            out["transfer_estimate"] = transfer
+        return out
+
+    rows, best, _structural = scan_signals(train)
+    def _out(**kw):
+        d = dict(base)
+        if transfer:
+            d["transfer_estimate"] = transfer
+        d.update(kw)
+        return d
+
+    if not best:
+        return _out(selected_signal=None,
+                    verdict="nothing selected on the training tasks")
+
+    sig, direction = best["signal"], best["direction"]
+    tr_ok = [r["entropy"][sig] for r in train
+             if r["ok"] and sig in r["entropy"]]
+    tr_bad = [r["entropy"][sig] for r in train
+              if not r["ok"] and sig in r["entropy"]]
+    thr, train_score = fit_threshold(tr_ok, tr_bad, direction)
+    if thr is None:
+        return _out(selected_signal=sig,
+                    verdict="no threshold could be fitted on the training tasks")
+
+    te_ok = [r["entropy"][sig] for r in test
+             if r["ok"] and sig in r["entropy"]]
+    te_bad = [r["entropy"][sig] for r in test
+              if not r["ok"] and sig in r["entropy"]]
+    if len(te_ok) < 2 or len(te_bad) < 2:
+        return _out(selected_signal=sig,
+                    verdict="held-out tasks had too few of one class to score")
+
+    if direction == "high=bad":
+        tpr = sum(1 for v in te_bad if v > thr) / len(te_bad)
+        tnr = sum(1 for v in te_ok if v <= thr) / len(te_ok)
+    else:
+        tpr = sum(1 for v in te_ok if v > thr) / len(te_ok)
+        tnr = sum(1 for v in te_bad if v <= thr) / len(te_bad)
+    test_score = (tpr + tnr) / 2
+
+    if test_score >= 0.60:
+        verdict = "generalized to tasks it never saw"
+    elif test_score >= 0.55:
+        verdict = "weak task-transfer — barely above chance"
+    else:
+        verdict = ("did NOT transfer to unseen tasks — the signal may be "
+                   "detecting which task it is, not whether the answer is "
+                   "wrong")
+    out = _out(
+        selected_signal=sig, direction=direction,
+        threshold_from_train=round(thr, 4),
+        train_balanced_accuracy=round(train_score, 3),
+        test_balanced_accuracy=round(test_score, 3),
+        chance=0.5, verdict=verdict)
+    out["note"] = (
+            "The split is by task: every generation of a held-out task was "
+            "excluded from selection and fitting. This is the check for "
+            "'does the signal apply to new questions', which record-level "
+            "holdout cannot answer. With few failing tasks this number is "
+            "low-power — a pass is meaningful, a fail means 'not proven', "
+            "not 'proven false'. If a signal was selected on the full run, "
+            "transfer_estimate also shows how often THAT signal separates "
+            "unseen tasks over 300 random task splits — it answers 'does the "
+            "discovered signal travel', which selection-based validation "
+            "cannot answer at this scale."
+        )
+    return out
 
 
 # ─── When is a signal available, and what is it therefore worth? ────────────
@@ -1975,11 +2600,13 @@ def _coverage_core(probe_results, candidates, folds=5, seed=20260904,
 
 def scan_signals(probe_results):
     """Test every numeric entropy statistic, then correct for having tested
-    them all. Returns the scan table and the best surviving signal (or None)."""
+    them all. Returns (scan_table, best, structural_best): the table, the best
+    surviving gating signal (or None), and the best surviving structural/
+    behavioral signal reported for transparency (never used as the gate)."""
     usable = [r for r in probe_results
               if r.get("entropy", {}).get("n_semantic", 0) > 5]
     if len(usable) < 6:
-        return [], None
+        return [], None, None
 
     # Merge the recorded statistics with the derived shape features, so both
     # are tested together and the correction accounts for all of them.
@@ -2010,7 +2637,7 @@ def scan_signals(probe_results):
             "n_fail": len(fail),
         })
     if not rows:
-        return [], None
+        return [], None, None
 
     # Pre-registration. Deriving a feature after seeing the data and then
     # testing it on that same data is not something a multiple-comparison
@@ -2043,8 +2670,17 @@ def scan_signals(probe_results):
     rows.sort(key=lambda r: r["p_raw"])
     winners = [r for r in rows
                if r["survives_correction"] and abs(r["cohens_d"]) >= 0.2]
-    best = max(winners, key=lambda r: abs(r["cohens_d"])) if winners else None
-    return rows, best
+    # Structural/behavioral signals are reported separately and are never the
+    # selected gate -- see NON_ENTROPY_BEHAVIORAL for why.
+    entropy_winners = [r for r in winners
+                       if r["signal"] not in NON_ENTROPY_BEHAVIORAL]
+    structural_winners = [r for r in winners
+                          if r["signal"] in NON_ENTROPY_BEHAVIORAL]
+    best = (max(entropy_winners, key=lambda r: abs(r["cohens_d"]))
+            if entropy_winners else None)
+    structural_best = (max(structural_winners, key=lambda r: abs(r["cohens_d"]))
+                       if structural_winners else None)
+    return rows, best, structural_best
 
 
 def _wrap(text, width):
@@ -2058,6 +2694,226 @@ def _wrap(text, width):
     if cur:
         out.append(cur)
     return out
+
+
+# ─── Signal-based failure pattern routing ─────────────────────────────────────
+
+def _signal_failure_routing(probe_results, intervention_results, st, ed):
+    """Cluster failures by signal profile and recommend interventions per cluster.
+
+    This is the pre-test routing layer. Unlike error_type_effectiveness
+    (which needs test results), this uses signals available right after
+    generation to predict the failure mode and recommend which intervention
+    to try first.
+
+    Returns a dict with:
+      - clusters: list of failure clusters, each with signal profile,
+        dominant error types, count, and per-intervention recovery rates
+      - routing_rules: list of "if signal matches cluster X, try Y first"
+      - note: honest caveat about sample size and validation
+    """
+    import statistics as _stats
+
+    failed = [r for r in probe_results if not r.get("ok")]
+    if len(failed) < 5:
+        return {"ran": False, "reason": "too few failures (<5) for pattern routing",
+                "clusters": [], "routing_rules": []}
+
+    # ── Step 1: Identify the best signal for splitting failures into clusters ──
+    # We test the selected signal plus a few structural candidates.
+    candidate_signals = []
+    sig_name = st.get("signal") or "max_entropy"
+    if sig_name:
+        candidate_signals.append(sig_name)
+    # Add structural signals that often distinguish failure modes
+    for s in ["think_frac", "think_boundary", "n_tokens", "max_entropy",
+              "tail_entropy", "mean_entropy", "plateau_start_quartile"]:
+        if s not in candidate_signals:
+            candidate_signals.append(s)
+
+    # For each candidate, check if it splits failures into 2+ groups
+    # with different error-type compositions
+    best_split_signal = None
+    best_split_score = 0
+    best_split_threshold = None
+    best_split_clusters = None
+
+    for sig in candidate_signals:
+        vals = []
+        for r in failed:
+            v = r.get("entropy", {}).get(sig)
+            if v is not None and isinstance(v, (int, float)):
+                vals.append((v, r))
+
+        if len(vals) < 5:
+            continue
+
+        # Generate candidate thresholds: median, mean, and midpoint
+        # (midpoint handles bimodal signals like think_frac where values
+        # cluster at 0.0 and ~0.95 — the median would be 0.0 and split
+        # nothing, but 0.5 splits the two modes cleanly)
+        sorted_vals = sorted(vals, key=lambda x: x[0])
+        median = sorted_vals[len(sorted_vals) // 2][0]
+        mean_val = sum(v for v, _ in vals) / len(vals)
+        vmin = sorted_vals[0][0]
+        vmax = sorted_vals[-1][0]
+        midpoint = (vmin + vmax) / 2
+
+        # Also try the calibrated threshold if this is the selected signal
+        # Order matters: prefer midpoint for bimodal signals (gives a more
+        # readable threshold than 0.0), then calibrated threshold, then mean
+        thresholds = [midpoint, mean_val, median]
+        if sig == sig_name and st.get("threshold") is not None:
+            thresholds.append(st["threshold"])
+
+        for threshold in thresholds:
+            below = [r for v, r in vals if v <= threshold]
+            above = [r for v, r in vals if v > threshold]
+
+            if len(below) < 2 or len(above) < 2:
+                continue
+
+            # Score: how different are the error-type distributions?
+            from collections import Counter
+            et_below = Counter(r.get("error_type", "unknown") for r in below)
+            et_above = Counter(r.get("error_type", "unknown") for r in above)
+
+            # Simple separation score: sum of |p_below - p_above| for each error type
+            all_types = set(et_below.keys()) | set(et_above.keys())
+            sep = 0
+            for et in all_types:
+                p_below = et_below.get(et, 0) / len(below)
+                p_above = et_above.get(et, 0) / len(above)
+                sep += abs(p_below - p_above)
+
+            # All signals tested equally — no preference for the calibrated
+            # signal. The best splitter depends on the model: think_frac for
+            # Qwen3-8B thinking, n_tokens or plateau_start_quartile for others.
+            if sep > best_split_score:
+                best_split_score = sep
+                best_split_signal = sig
+                best_split_threshold = threshold
+                best_split_clusters = (below, above)
+
+    if best_split_score < 0.5 or best_split_signal is None:
+        return {"ran": False,
+                "reason": "no signal splits failures into distinct error-type groups",
+                "clusters": [], "routing_rules": [],
+                "best_split_signal": best_split_signal,
+                "best_split_score": round(best_split_score, 3)}
+
+    # ── Step 2: Build cluster profiles ────────────────────────────────────────
+    below, above = best_split_clusters
+
+    # Figure out which side is which (label them by dominant error type)
+    def cluster_profile(members, label):
+        from collections import Counter
+        et_counts = Counter(r.get("error_type", "unknown") for r in members)
+        dominant = et_counts.most_common(3)
+
+        # Signal stats for this cluster
+        sig_vals = [r.get("entropy", {}).get(best_split_signal, 0) for r in members]
+        sig_mean = sum(sig_vals) / len(sig_vals) if sig_vals else 0
+
+        # Recovery rates per intervention
+        task_ids = set(r.get("task_id") for r in members)
+        interv_stats = defaultdict(lambda: {"attempted": 0, "recovered": 0})
+        for r in intervention_results:
+            if r.get("task_id") in task_ids:
+                inv = r.get("intervention", "?")
+                interv_stats[inv]["attempted"] += 1
+                if r.get("recovered"):
+                    interv_stats[inv]["recovered"] += 1
+
+        # Sort interventions by recovery rate
+        interv_ranked = []
+        for inv, stats in interv_stats.items():
+            if stats["attempted"] > 0:
+                rate = stats["recovered"] / stats["attempted"]
+                interv_ranked.append({
+                    "intervention": inv,
+                    "recovered": stats["recovered"],
+                    "attempted": stats["attempted"],
+                    "rate": round(rate, 2),
+                })
+        interv_ranked.sort(key=lambda x: -x["rate"])
+
+        # Best intervention
+        best_interv = interv_ranked[0] if interv_ranked else None
+
+        return {
+            "label": label,
+            "count": len(members),
+            "signal_range": [round(min(sig_vals), 3), round(max(sig_vals), 3)] if sig_vals else [0, 0],
+            "signal_mean": round(sig_mean, 3),
+            "dominant_error_types": [{"type": et, "count": c} for et, c in dominant],
+            "intervention_ranking": interv_ranked,
+            "best_intervention": best_interv,
+            "recovery_rate": round(
+                sum(1 for r in members if any(
+                    ir.get("task_id") == r.get("task_id") and ir.get("recovered")
+                    for ir in intervention_results
+                )) / len(members), 2),
+        }
+
+    # Determine which cluster is "low signal" vs "high signal"
+    below_mean = sum(r.get("entropy", {}).get(best_split_signal, 0) for r in below) / len(below)
+    above_mean = sum(r.get("entropy", {}).get(best_split_signal, 0) for r in above) / len(above)
+
+    low_cluster = cluster_profile(below, "low_signal" if below_mean < above_mean else "high_signal")
+    high_cluster = cluster_profile(above, "high_signal" if below_mean < above_mean else "low_signal")
+
+    # ── Step 3: Build routing rules ───────────────────────────────────────────
+    routing_rules = []
+
+    for cluster in [low_cluster, high_cluster]:
+        if cluster["best_intervention"] is None:
+            continue
+
+        signal_dir = "below" if cluster["label"] == "low_signal" else "above"
+        best = cluster["best_intervention"]
+
+        # Determine predicted error types
+        predicted_types = [et["type"] for et in cluster["dominant_error_types"]
+                          if et["count"] >= max(2, cluster["count"] // 3)]
+
+        rule = {
+            "signal": best_split_signal,
+            "threshold": round(best_split_threshold, 4),
+            "when": f"{best_split_signal} {signal_dir} {round(best_split_threshold, 4)}",
+            "predicted_error_types": predicted_types,
+            "cluster_size": cluster["count"],
+            "recommended_first": best["intervention"],
+            "recovery_rate": best["rate"],
+            "recovered": best["recovered"],
+            "attempted": best["attempted"],
+        }
+        routing_rules.append(rule)
+
+    # ── Step 4: Honest caveats ────────────────────────────────────────────────
+    total_failures = len(failed)
+    n_clusters = len(routing_rules)
+
+    # Check if the split is stable: would a different threshold give similar clusters?
+    # Simple check: is the separation score high enough?
+    stable = best_split_score >= 0.7
+
+    note = (f"Failures split into {n_clusters} clusters on {best_split_signal} "
+            f"(separation score {best_split_score:.2f}). "
+            f"Each cluster has a different best intervention. "
+            f"Based on {total_failures} failures — treat as provisional when any "
+            f"cluster has fewer than 5 members.")
+
+    return {
+        "ran": True,
+        "split_signal": best_split_signal,
+        "split_threshold": round(best_split_threshold, 4),
+        "separation_score": round(best_split_score, 3),
+        "stable": stable,
+        "clusters": [low_cluster, high_cluster],
+        "routing_rules": routing_rules,
+        "note": note,
+    }
 
 
 # ─── Phase 3: Analysis ───────────────────────────────────────────────────────
@@ -2195,7 +3051,7 @@ def phase3_analyze(probe_results, intervention_results, model_label):
     fail_spike_pos = [r["entropy"]["spike_relative_pos"] for r in fails if r["entropy"]["n_semantic"] > 5]
 
     # ── 3a2: Multi-signal scan, corrected ────────────────────────────────────
-    scan_rows, best_signal = scan_signals(probe_results)
+    scan_rows, best_signal, structural_best = scan_signals(probe_results)
     n_tested = len(scan_rows)
     nominal_only = [r["signal"] for r in scan_rows
                     if r.get("nominally_significant")
@@ -2205,6 +3061,11 @@ def phase3_analyze(probe_results, intervention_results, model_label):
     # pure noise sources just buys false flags.
     _cands = [r["signal"] for r in scan_rows
               if abs(r.get("cohens_d", 0)) >= 0.2][:15]
+    # Rule-fitting candidates exclude structural/behavioral signals: a combo
+    # rule ORs its members' flags, so a blacklisted member would still gate
+    # alone inside the combination. Coverage analysis stays descriptive and
+    # keeps them.
+    _gate_cands = [c for c in _cands if c not in NON_ENTROPY_BEHAVIORAL]
     profile["signal_coverage"] = (coverage_analysis(probe_results, _cands)
                                   if _cands else
                                   {"ran": False,
@@ -2212,8 +3073,10 @@ def phase3_analyze(probe_results, intervention_results, model_label):
                                              "worth combining (|d| >= 0.2)."})
 
     profile["holdout_validation"] = holdout_validate(probe_results)
-    profile["rule_recommendation"] = (recommend_rules(probe_results, _cands)
-                                      if _cands else
+    profile["task_holdout_validation"] = task_holdout_validate(
+        probe_results, overall_best=best_signal)
+    profile["rule_recommendation"] = (recommend_rules(probe_results, _gate_cands)
+                                      if _gate_cands else
                                       {"ran": False,
                                        "reason": "no candidate signal"})
     profile["signal_scan"] = {
@@ -2222,6 +3085,18 @@ def phase3_analyze(probe_results, intervention_results, model_label):
         "alpha": ALPHA,
         "correction": "Benjamini-Hochberg FDR",
         "best_surviving_signal": best_signal,
+        "structural_best": structural_best,
+        "structural_note": (
+            "A structural/behavioral signal "
+            f"({structural_best['signal']}, "
+            f"d={structural_best['cohens_d']:+.3f}, "
+            f"p_adj={structural_best['p_adjusted']:.4f}) separated pass from "
+            "fail at least as strongly as any entropy signal. It is reported "
+            "for transparency but is never shipped as the sole gate — "
+            "length/thinking-budget signals can reflect task shape or "
+            "pipeline artifacts rather than wrongness."
+            if structural_best else None
+        ),
         "nominally_significant_but_not_surviving": nominal_only,
         "signals": scan_rows,
         "note": (
@@ -2407,6 +3282,27 @@ def phase3_analyze(probe_results, intervention_results, model_label):
     profile["total_failures"] = len(total_failures)
     profile["total_recoverable"] = len(all_recovered)
 
+    # ── 3d2: Failure-type mix ────────────────────────────────────────────────
+    # A run whose failures are all one type can only teach the kit about that
+    # one failure mode — and a model that only fails one way may not expose a
+    # robust wrongness signature at all. Surface the mix so a monotone result
+    # is visible instead of hiding inside per-type statistics.
+    from collections import Counter
+    _fail_types = Counter(r.get("error_type", "unknown") for r in probe_results
+                          if not r["ok"])
+    _n_fail_total = sum(_fail_types.values())
+    profile["failure_type_mix"] = {
+        "counts": dict(_fail_types.most_common()),
+        "all_same_type": (_n_fail_total > 0 and len(_fail_types) == 1),
+        "note": (
+            f"All {_n_fail_total} failures are '{_fail_types.most_common(1)[0][0]}'. "
+            "A model that only fails one way may not reveal a robust "
+            "wrongness signature — try more repeats, a higher temperature, "
+            "or a task bank that exercises other failure modes."
+            if _n_fail_total > 0 and len(_fail_types) == 1 else None
+        ),
+    }
+
     # ── 3e: Per-error-type effectiveness ─────────────────────────────────────
     error_type_coverage = defaultdict(lambda: defaultdict(lambda: {"attempted": 0, "recovered": 0}))
     for r in intervention_results:
@@ -2480,6 +3376,19 @@ def phase3_analyze(probe_results, intervention_results, model_label):
                 temp_results["retry_temp_1"]["recovered"] += 1
     profile["temp_sweep"] = dict(temp_results)
 
+    # ── 3i: Signal-based failure pattern routing ────────────────────────────
+    # Cluster failures by their signal profile (not just error type), then
+    # check which intervention works best per cluster. This produces pre-test
+    # routing: "if signal X indicates cluster Y, try intervention Z first."
+    #
+    # Unlike error_type_effectiveness (which requires running tests to know
+    # the error type), this uses signals available right after generation to
+    # predict the failure mode and recommend an intervention before testing.
+    profile["signal_failure_routing"] = _signal_failure_routing(
+        probe_results, intervention_results,
+        profile.get("spike_threshold_calibrated", {}),
+        profile.get("entropy_direction", {}))
+
     return profile
 
 
@@ -2551,13 +3460,55 @@ def phase4_recommend(profile, model_label):
         lines.append(f"  Balanced accuracy: "
                      f"train {hv.get('train_balanced_accuracy')} -> "
                      f"test {hv.get('test_balanced_accuracy')}  (chance 0.5)")
+        if hv.get("n_test_failures", 1) == 0:
+            lines.append("  NOTE: the held-out half contained zero actual "
+                         "failures — the number above cannot distinguish a "
+                         "real signal from luck.")
         lines.append(f"  Verdict: {hv['verdict']}")
+        lines.append("")
+    elif hv.get("ran"):
+        lines.append("HELD-OUT VALIDATION")
+        lines.append("-" * 40)
+        lines.append(f"  Ran, but: {hv.get('verdict', 'nothing selected')}")
         lines.append("")
     elif hv.get("ran") is False:
         lines.append("HELD-OUT VALIDATION")
         lines.append("-" * 40)
         lines.append(f"  Not run: {hv.get('reason')}")
         lines.append("")
+
+    # Task-level holdout — the "does it apply to new questions" check. The
+    # record-level split above cannot answer that: a held-out generation can
+    # come from the same task as a training one, so a signal detecting task
+    # identity (not wrongness) would pass it.
+    thv = profile.get("task_holdout_validation") or {}
+    lines.append("TASK-LEVEL HOLDOUT (new-task transfer)")
+    lines.append("-" * 40)
+    if thv.get("ran") and thv.get("selected_signal"):
+        lines.append(f"  Split: {thv['n_fail_tasks']} failing tasks / "
+                     f"{thv['n_test_tasks']} tasks held out "
+                     f"({thv['n_test_fail_tasks']} of them failing)")
+        lines.append(f"  Selected on training tasks: "
+                     f"{thv['selected_signal']} ({thv.get('direction')})")
+        lines.append(f"  Balanced accuracy: "
+                     f"train {thv.get('train_balanced_accuracy')} -> "
+                     f"test {thv.get('test_balanced_accuracy')}  "
+                     f"(chance 0.5)")
+        lines.append(f"  Verdict: {thv['verdict']}")
+    elif thv.get("ran") is False:
+        lines.append(f"  Not run: {thv.get('reason')}")
+    else:
+        lines.append("  Nothing selected on the training tasks.")
+    tr = thv.get("transfer_estimate")
+    if tr:
+        lines.append(
+            f"  Transfer of the run's selected signal "
+            f"({tr['signal']}, {tr['direction']}): "
+            f"mean {tr['mean_balanced_accuracy']} balanced accuracy on unseen "
+            f"tasks over {tr['n_splits']} task splits "
+            f"[{tr['p5']}–{tr['p95']}], above chance in "
+            f"{int(tr['frac_above_chance'] * 100)}% of draws.")
+    lines.append("")
 
     # How to use this model's signal
     rr = profile.get("rule_recommendation") or {}
@@ -2690,7 +3641,7 @@ def phase4_recommend(profile, model_label):
                          f"({bs['direction']}, d={bs['cohens_d']:+.3f}, "
                          f"p_adj={bs['p_adjusted']})")
         else:
-            lines.append("  --> No signal survives correction.")
+            lines.append("  --> No entropy-based signal survives correction.")
             if sc.get("nominally_significant_but_not_surviving"):
                 lines.append(
                     "      " + ", ".join(
@@ -2698,6 +3649,15 @@ def phase4_recommend(profile, model_label):
                     + " cleared p<0.05 alone but not after correcting for "
                       f"{sc['n_signals_tested']} tests. Candidates for a "
                       "pre-registered check, not findings.")
+        sb = sc.get("structural_best")
+        if sb:
+            lines.append(f"  --> Structural signal (not a gate): "
+                         f"{sb['signal']} "
+                         f"({sb['direction']}, d={sb['cohens_d']:+.3f}, "
+                         f"p_adj={sb['p_adjusted']})")
+            lines.append("      Length/thinking-budget signals can reflect "
+                         "task shape or pipeline artifacts rather than "
+                         "wrongness — reported, never shipped as the sole gate.")
         lines.append("")
 
     # Spike location
@@ -2744,6 +3704,17 @@ def phase4_recommend(profile, model_label):
             lines.append(f"  {interv:<22} {cm['recovered']:>10} {cm['unique_recovered']:>8}")
     lines.append("")
 
+    # Failure-type mix — a single-type run is flagged before the per-type table
+    ftm = profile.get("failure_type_mix", {})
+    if ftm.get("counts"):
+        lines.append("FAILURE-TYPE MIX")
+        lines.append("-" * 40)
+        for etype, cnt in ftm["counts"].items():
+            lines.append(f"  {etype:<20} {cnt}")
+        if ftm.get("all_same_type") and ftm.get("note"):
+            lines.append(f"  WARNING: {ftm['note']}")
+        lines.append("")
+
     # Per-error-type
     lines.append("PER-ERROR-TYPE EFFECTIVENESS")
     lines.append("-" * 40)
@@ -2753,6 +3724,45 @@ def phase4_recommend(profile, model_label):
             if stats["attempted"] > 0:
                 lines.append(f"    {interv:<22} {stats['recovered']}/{stats['attempted']} "
                              f"({stats['rate']:.0%})")
+    lines.append("")
+
+    # Signal-based failure pattern routing (pre-test)
+    sfr = profile.get("signal_failure_routing", {})
+    lines.append("SIGNAL-BASED FAILURE ROUTING (pre-test)")
+    lines.append("-" * 40)
+    if not sfr.get("ran"):
+        lines.append(f"  Not available: {sfr.get('reason', 'unknown')}")
+    else:
+        lines.append(f"  Split signal: {sfr['split_signal']} "
+                     f"(separation {sfr['separation_score']:.2f})")
+        lines.append(f"  Threshold: {sfr['split_threshold']}")
+        lines.append("")
+        for cluster in sfr.get("clusters", []):
+            label = cluster["label"]
+            lines.append(f"  Cluster: {label} ({cluster['count']} failures)")
+            lines.append(f"    Signal range: {cluster['signal_range'][0]}–{cluster['signal_range'][1]} "
+                         f"(mean {cluster['signal_mean']})")
+            dom_types = ", ".join(f"{t['type']}({t['count']})" for t in cluster["dominant_error_types"])
+            lines.append(f"    Dominant errors: {dom_types}")
+            lines.append(f"    Recovery rate: {cluster['recovery_rate']:.0%}")
+            if cluster["best_intervention"]:
+                bi = cluster["best_intervention"]
+                lines.append(f"    Best intervention: {bi['intervention']} "
+                             f"({bi['recovered']}/{bi['attempted']} = {bi['rate']:.0%})")
+            lines.append(f"    Full ranking:")
+            for ir in cluster["intervention_ranking"]:
+                lines.append(f"      {ir['intervention']:<22} {ir['recovered']}/{ir['attempted']} "
+                             f"({ir['rate']:.0%})")
+            lines.append("")
+        lines.append(f"  Routing rules:")
+        for rule in sfr.get("routing_rules", []):
+            types_str = ", ".join(rule["predicted_error_types"]) if rule["predicted_error_types"] else "various"
+            lines.append(f"    IF {rule['when']} → likely: {types_str}")
+            lines.append(f"      → try {rule['recommended_first']} first "
+                         f"({rule['recovery_rate']:.0%} recovery, "
+                         f"{rule['recovered']}/{rule['attempted']})")
+        lines.append("")
+        lines.append(f"  Note: {sfr.get('note', '')}")
     lines.append("")
 
     # Recommended order
@@ -2784,6 +3794,8 @@ def phase4_recommend(profile, model_label):
     lines.append("-" * 40)
     ed_dir = ed["direction"]
     st_thresh = st["threshold"]
+    st_sig = st.get("signal") or "max_entropy"
+    st_dir = st.get("direction") or ed_dir
     lines.append(f"  Creation (initial gen):")
     if not st.get("usable", True) or st_thresh is None:
         lines.append(f"    - No entropy gate for this model. "
@@ -2792,12 +3804,17 @@ def phase4_recommend(profile, model_label):
                      f"below. This is a result, not a gap: an entropy gate "
                      f"here would cost compute and buy nothing.")
     else:
-        lines.append(f"    - Use calibrated spike_threshold={st_thresh} ({ed_dir})")
-    if ed_dir == "high=bad":
-        lines.append(f"    - If max_entropy > {st_thresh}, discard and regen at retry temp")
-    elif ed_dir == "high=good":
-        lines.append(f"    - If max_entropy < {st_thresh}, discard and regen (low entropy = bad for this model)")
-    elif ed_dir == "none":
+        # The rule names the signal it was fitted on — printing max_entropy
+        # here when the calibrated signal is something else (e.g.
+        # plateau_start_quartile, whose values are -1..3) would hand the
+        # buyer a nonsense rule.
+        lines.append(f"    - Use calibrated gate: signal={st_sig} "
+                     f"threshold={st_thresh} ({st_dir})")
+        if st_dir == "high=bad":
+            lines.append(f"    - If {st_sig} > {st_thresh}, discard and regen at retry temp")
+        elif st_dir == "high=good":
+            lines.append(f"    - If {st_sig} < {st_thresh}, discard and regen (low = bad for this model)")
+    if ed_dir == "none" and not st.get("usable"):
         lines.append(f"    - Entropy is NOT a useful signal for this model; skip spike detection")
     lines.append(f"  Coding (main approach):")
     lines.append(f"    - Initial gen with interface block (condition B)")
@@ -2908,7 +3925,8 @@ def converge_profiles(coder_profile_path, architect_profile_path):
 
 def calibrate_model(gguf_path, architect_path=None, n_repeats=2,
                      preset_overrides=None, thinking_override=None,
-                     resume=True, probe_only=False, seed=None):
+                     resume=True, probe_only=False, seed=None,
+                     max_tokens_override=None):
     """Run the full 4-phase calibration on one model.
 
     preset_overrides / thinking_override let the caller override find_config()'s
@@ -2924,6 +3942,9 @@ def calibrate_model(gguf_path, architect_path=None, n_repeats=2,
     if thinking_override is not None:
         config["thinking"] = thinking_override
         config["_provenance"]["thinking"] = PROV_CLI
+    if max_tokens_override is not None:
+        config["max_tokens"] = max_tokens_override
+        config["_provenance"]["max_tokens"] = PROV_CLI
     label = config["label"]
     _quant = detect_quant(gguf_path)
     _fingerprint = model_fingerprint(gguf_path)
@@ -3003,9 +4024,27 @@ def calibrate_model(gguf_path, architect_path=None, n_repeats=2,
     # share a checkpoint.
     _signature["model_file"] = os.path.basename(gguf_path)
     _signature["model_fingerprint"] = _fingerprint.get("sha256_head_tail")
+    # A custom task file is part of what a run IS — its content hash goes in
+    # the signature so a checkpoint from a different task set is refused.
+    if _TASK_SOURCE:
+        _signature["task_source"] = _TASK_SOURCE
     ck = ckpt_mod.Checkpoint(BENCH, label, _signature, enabled=resume)
 
     # Phase 1: Probe
+    #
+    # Warn BEFORE the GPU time is spent, not after. At temperature 0 every
+    # repeat of a task is byte-identical to the first, so repeats past the
+    # first buy nothing and the run costs n_repeats times what it needs to.
+    # The post-run warning further down catches this too, but only once the
+    # hours are already gone.
+    if n_repeats > 1 and config["preset"].get("temp", 0) == 0:
+        print(f"\n  NOTE: temp=0 and --repeats {n_repeats}. A deterministic "
+              f"model returns the identical generation every repeat, so this "
+              f"run will spend {n_repeats}x the GPU time for one task's worth "
+              f"of information per task. Statistical power comes from the "
+              f"{len(_tasks)} tasks, not from repeats -- consider "
+              f"--repeats 1.\n", flush=True)
+
     print(f"\n{'='*70}")
     print(f"PHASE 1: PROBE ({n_repeats} repeats x {len(_tasks)} tasks)")
     print(f"{'='*70}")
@@ -3038,8 +4077,32 @@ def calibrate_model(gguf_path, architect_path=None, n_repeats=2,
     print(f"PHASE 3: ANALYSIS")
     print(f"{'='*70}")
     profile = phase3_analyze(probe_results, intervention_results, label)
+
+    # Tokenizer-derived metadata for the runtime proxy. The proxy never loads
+    # a GGUF, so the profile must carry the exact token texts it needs.
+    def _piece(tid):
+        s = coder_llm._model.token_to_piece(int(tid))
+        if isinstance(s, bytes):
+            s = s.split(b"\x00")[0].decode("utf-8", errors="ignore")
+        return s.rstrip("\x00")
+
+    profile["structural_tokens"] = [_piece(tid) for tid in (sp._current_blacklist or [])]
+    try:
+        _think_ids = coder_llm.tokenize("\u003c\u002fthink\u003e".encode("utf-8"),
+                                        add_bos=False)
+        if len(_think_ids) == 1:
+            profile["thinking_markers"] = [_piece(_think_ids[0])]
+        else:
+            profile["thinking_markers"] = []
+    except Exception:
+        profile["thinking_markers"] = []
+
     profile["model_file"] = os.path.basename(gguf_path)
     profile["config"] = config
+    # Thinking and non-thinking generations have different fingerprints; the
+    # proxy uses this stamp to refuse cross-mode gating and to partition
+    # logged records by mode during reanalysis.
+    profile["generation_mode"] = "thinking" if config.get("thinking") else "nonthinking"
     # Persist exactly what was used, and where each value came from, so a
     # published result can always be audited back to its settings.
     profile["probe_only"] = bool(probe_only)
@@ -3055,6 +4118,17 @@ def calibrate_model(gguf_path, architect_path=None, n_repeats=2,
     )
     profile["config_provenance"] = config.get("_provenance", {})
     profile["pipeline_version"] = ckpt_mod.PIPELINE_VERSION
+    # Which per-token series this run captured. Runs before the one-pass
+    # expansion lack these fields, so a statistic that needs them simply
+    # isn't a candidate on old data — never silently mixed.
+    if _TASK_SOURCE:
+        profile["task_source"] = _TASK_SOURCE
+    profile["signal_capture"] = {
+        "version": 2,
+        "series": ["entropy", "phi", "margin", "full_ent", "mass1", "mass5",
+                   "mass20", "tail_mass", "kl_step", "kl_cent", "kl_uniform",
+                   "surprisal", "rank", "structural_entropy"],
+    }
     profile["unverified_preset"] = any(
         v == PROV_DEFAULT for v in config.get("_provenance", {}).values())
 
@@ -3163,6 +4237,23 @@ def main():
                              "resumes automatically, but only if the model, "
                              "preset, repeat count and task set are identical "
                              "to the interrupted attempt.")
+    parser.add_argument("--gen-timeout", type=float, default=None,
+                        help="Wall-clock budget in seconds for a single "
+                             "generation. A generation that exceeds it is "
+                             "aborted and scored as a failure, so one hung "
+                             "generation cannot stall an unattended sweep. "
+                             "Default: no limit (or the CALKIT_GEN_TIMEOUT "
+                             "environment variable, if set).")
+    parser.add_argument("--tasks", default=None, metavar="PATH.json",
+                        help="Calibrate on your own task file instead of the "
+                             "built-in bank. Every task is validated and its "
+                             "reference implementation is proven against its "
+                             "own tests before any GPU time is spent. See "
+                             "CUSTOM_TASKS.md for the schema.")
+    parser.add_argument("--tasks-mode", choices=("replace", "extend"),
+                        default="replace",
+                        help="replace: run only your tasks (default). "
+                             "extend: run yours in addition to the built-in bank.")
     thinking_group = parser.add_mutually_exclusive_group()
     thinking_group.add_argument("--thinking", dest="thinking", action="store_true",
                         default=None,
@@ -3171,7 +4262,43 @@ def main():
                              "card says it always/optionally reasons before answering.")
     thinking_group.add_argument("--no-thinking", dest="thinking", action="store_false",
                         help="Force non-thinking-mode handling")
+    parser.add_argument("--no-think", dest="no_think", action="store_true",
+                        help="Append /no_think to every prompt. Qwen3 dual-mode "
+                             "models honor this soft switch to suppress "
+                             "spontaneous reasoning; other families ignore the "
+                             "token. Prevents a non-thinking calibration from "
+                             "being contaminated by unrequested thinking that "
+                             "eats the max_tokens budget. Different from "
+                             "--no-thinking, which only changes how output is "
+                             "handled.")
+    parser.add_argument("--max-tokens", type=int, default=None, metavar="N",
+                        help="Override the per-generation max_tokens budget. "
+                             "The default is 1200 for non-thinking, 4096 for "
+                             "thinking. Some models (e.g. Qwen3 in non-thinking "
+                             "mode) produce verbose reasoning before the code "
+                             "block and need a higher budget (e.g. 3072) to "
+                             "avoid truncation. Check the model's card.")
     args = parser.parse_args()
+
+    if args.gen_timeout:
+        sp.set_gen_timeout(args.gen_timeout)
+        print(f"[timeout] per-generation budget: {args.gen_timeout:.0f}s", flush=True)
+
+    if getattr(args, "no_think", False):
+        set_no_think(True)
+        print("[prompt] /no_think soft switch will be appended to every prompt",
+              flush=True)
+
+    if args.tasks:
+        import _custom_tasks
+        try:
+            set_task_source(args.tasks, extend=(args.tasks_mode == "extend"))
+        except _custom_tasks.TaskFileError as e:
+            print(f"ERROR: task file refused: {e}")
+            sys.exit(1)
+        n = len(_CUSTOM_TASKS)
+        print(f"Custom tasks: {n} validated and proven "
+              f"({args.tasks_mode} mode).", flush=True)
 
     # Any model not already in this script's own registry (i.e. every model a
     # buyer actually points this at) falls back to a generic default preset
@@ -3233,7 +4360,8 @@ def main():
                                         thinking_override=args.thinking,
                                         resume=args.resume,
                                         probe_only=args.probe_only,
-                                        seed=args.seed)
+                                        seed=args.seed,
+                                        max_tokens_override=args.max_tokens)
         profile_paths.append(profile_path)
 
     # If we calibrated exactly 2 models, offer to converge

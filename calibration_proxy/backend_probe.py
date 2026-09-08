@@ -10,17 +10,49 @@ import aiohttp
 class BackendProbe:
     """Discover logprobs, top_logprobs cap, and streaming support."""
 
+    # Common local OpenAI-compatible endpoints to try if the primary is down.
+    COMMON_ENDPOINTS = [
+        "http://127.0.0.1:8080",   # llama-server default
+        "http://127.0.0.1:1234",   # LM Studio default
+        "http://127.0.0.1:11434",  # Ollama OpenAI-compatible endpoint
+        "http://127.0.0.1:8000",   # vLLM default
+        "http://127.0.0.1:5000",   # generic fallback
+    ]
+
     def __init__(self, upstream_url: str, model: Optional[str] = None,
-                 timeout: int = 30):
+                 timeout: int = 30, fallback_urls: Optional[list] = None):
         self.upstream_url = upstream_url.rstrip("/")
         self.model = model
         self.timeout = aiohttp.ClientTimeout(total=timeout)
+        self.fallback_urls = fallback_urls or []
         self.info: Optional[Dict[str, Any]] = None
 
     async def probe(self, session: aiohttp.ClientSession) -> Dict[str, Any]:
-        """Return capability information, or a degraded report on failure."""
+        """Return capability information, or a degraded report on failure.
+
+        Tries the primary URL first, then any configured fallbacks, then the
+        common local endpoints.
+        """
+        urls = [self.upstream_url] + self.fallback_urls + self.COMMON_ENDPOINTS
+        last_error = None
+        for url in urls:
+            info = await self._probe_one(session, url)
+            if info.get("reachable"):
+                self.info = info
+                return info
+            last_error = info.get("error")
+        # Return the last failed report with a summary error.
+        info["error"] = f"no backend reachable. Last error: {last_error}"
+        self.info = info
+        return info
+
+        return info
+
+    async def _probe_one(self, session: aiohttp.ClientSession,
+                         url: str) -> Dict[str, Any]:
+        """Probe a single upstream URL and return a capability report."""
         info = {
-            "url": self.upstream_url,
+            "url": url,
             "reachable": False,
             "logprobs": False,
             "top_logprobs_cap": 0,
@@ -33,7 +65,7 @@ class BackendProbe:
         # Try to discover the model name.
         try:
             async with session.get(
-                f"{self.upstream_url}/v1/models",
+                f"{url}/v1/models",
                 timeout=self.timeout,
             ) as resp:
                 if resp.status == 200:
@@ -43,6 +75,7 @@ class BackendProbe:
                         self.model = info["models"][0]
         except Exception as e:
             info["error"] = f"/v1/models probe failed: {e}"
+            return info
 
         selected = self.model or "local-model"
         info["selected_model"] = selected
@@ -58,7 +91,7 @@ class BackendProbe:
         }
         try:
             async with session.post(
-                f"{self.upstream_url}/v1/chat/completions",
+                f"{url}/v1/chat/completions",
                 json=payload,
                 timeout=self.timeout,
             ) as resp:
@@ -82,13 +115,14 @@ class BackendProbe:
                         info["error"] = f"logprobs probe HTTP {resp.status}"
         except Exception as e:
             info["error"] = f"logprobs probe failed: {e}"
+            return info
 
         # Probe streaming.
         payload["stream"] = True
         payload["stream_options"] = {"include_usage": True}
         try:
             async with session.post(
-                f"{self.upstream_url}/v1/chat/completions",
+                f"{url}/v1/chat/completions",
                 json=payload,
                 timeout=self.timeout,
             ) as resp:
@@ -98,5 +132,4 @@ class BackendProbe:
             info["streaming"] = False
             info.setdefault("error", f"streaming probe failed: {e}")
 
-        self.info = info
         return info

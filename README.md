@@ -1,554 +1,239 @@
 # Local Model Calibration Kit
 
-Calibrate your local GGUF model's coding behavior. Get a model-specific
-analysis file any AI coding agent reads as standing instructions.
+A runtime calibration layer for local coding models. Install it, point your
+coding harness at the proxy, and it watches every generation, scores it with a
+model-specific entropy signal, and re-learns from your recent work every night.
 
-## Scope
+It is not a new coding harness. It sits between your existing harness (Aider,
+Continue, Cline, LocalHarness, mini-swe-agent, or any OpenAI-compatible client)
+and your local inference server (llama-server, LM Studio, Ollama, vLLM). One
+URL change and the harness is calibrated.
 
-This is not a "know if your model is right about anything" tool. It
-calibrates against **benchmark-verifiable pass/fail tasks** — code with
-automated tests. Every entropy signal, threshold, and intervention rank in
-this kit comes from one question: did the generated code pass its tests,
-yes or no. It has not been tested on open-ended or subjective output
-(freeform Q&A, creative writing, anything without an automated correctness
-check) — the entropy signal there is unproven, not assumed to transfer.
-If your use case doesn't reduce to pass/fail, this isn't calibrated for it.
+## What it does
 
-## What you get
+1. **Observes invisibly.** The proxy records token-level logprobs and outcomes
+   from every request. In `observe` mode it does not change behavior; it just
+   builds data.
+2. **Scores live generations.** For every response it returns a
+   `calibration` verdict — `probably_fine`, `likely_wrong`, `uncertain`,
+   `no_signal`, or `out_of_scope` — plus the signal value and the profile it
+   used.
+3. **Passes a plan.** The `intervention_plan` lists ranked recovery strategies
+   and conditional "if the signal reads this way, expect these failure modes,
+   try X first" rules from the model's profile.
+4. **Re-learns overnight.** `calibrate proxy --reanalyze-at 02:00
+   --window-tasks 200` re-runs the calibration pipeline on the last 200 unique
+   tasks every night and promotes a new profile only if it is no worse on
+   held-out data. The fingerprint drifts with your actual task pool.
+5. **Gates only when asked.** `gate` mode regenerates likely-wrong responses
+   with a different seed/temperature, bounded by `--max-regenerations`.
 
-After one calibration run:
-
-- **A signal matched to what *your* model's own right and wrong look like**
-  — or an explicit `none`. The kit searches ~22 candidate statistics over
-  your model's own generations, corrects for having searched them all, and
-  validates the winner on held-out records from the same run. Direction is
-  discovered, never assumed: high can mean wrong, high can mean right, and
-  which one it is differs by model. So far one of three models has a usable
-  signal, and it is a trajectory-*shape* statistic rather than an entropy
-  level. Nothing here transfers between models, which is exactly why it has
-  to be run against yours.
-- **The statistical power behind that verdict**, so `none` is
-  interpretable. "This model has no entropy signal" and "this run was too
-  small to see one" are different answers, and the report tells you which,
-  with the observed effect size, the smallest effect the run could have
-  detected, and the `--repeats` setting that would settle it.
-- **An intervention order** — which repair strategies work, ranked by
-  coverage, with per-error-type routing
-- **A cost ceiling** — max recovery stages, bail conditions, when to stop
-  trying
-- **Negative results** — what doesn't work for your model, so you don't
-  waste time on it
-- **An `AgentAnalysis.md` file** — drop it into any project and Devin,
-  Claude Code, Cursor, or 20+ other agents read it as standing instructions
-
-If you provide an architect/planner model, you also get:
-
-- **Planner->coder channel sweep** — trace vs prompt vs decompose, short
-  vs long, with coverage numbers per channel
-- **Architect entropy signals** — plateau and first-spike trajectory that
-  predict whether the architect's output will be useful to the coder
-- **Cross-signal** — does the architect's entropy spike location predict
-  whether the coder will recover from failure?
-
-Every finding includes the data behind it. No hand-written rules, no
-guesses — just what your model actually did on calibration tasks.
-
-## Built to keep improving
-
-The kit doesn't just hand you fixed settings — it walks your agent through
-finding its own, reasoning over its own model's calibration data. The
-reflective step (`core_sweep.py`) pushes past the 9 built-in entropy
-signals and 7 interventions toward whatever pattern your specific model
-actually responds to. If your agent finds something the kit doesn't
-already know, that's the interesting result, not a dead end: a human-gated
-submission flow (`federation.py`) sends it back — benchmarked, sanitized,
-nothing leaves your machine without you pressing y — and verified
-improvements get folded into future releases. Buy once, keep getting
-updates by pulling from the private repo you're invited to when you run
-`register.py` (see Quickstart step 2).
+Everything is local: no API calls, no telemetry, no cloud.
 
 ## Quickstart
 
-Everything runs through one command, `calibrate.py`.
-
 ```bash
-# 1. Install dependencies
-pip install -r requirements.txt
+# 1. One-time setup: auto-detect backend, match profile, write settings.
+calibrate setup --profiles-dir examples
 
-# 2. Tell the kit where your GGUF files live
-#    (Windows PowerShell:  $env:CALIBRATION_KIT_MODEL_DIR="$env:USERPROFILE\Downloads")
-export CALIBRATION_KIT_MODEL_DIR=/path/to/your/models
+# 2. Start the proxy using the settings file it wrote.
+calibrate proxy --config /path/to/settings.json
 
-# 3. Register for repo updates (run once — invites you to the private repo)
-python register.py --license-key bak_YOUR_KEY --github-user YOUR_USERNAME
-
-# 4. See what the kit can find, and which models have a preset on file
-python calibrate.py models
-
-# 5. Find out how long this will take on your machine, before you start
-python calibrate.py estimate --model your-model.gguf
-
-# 6. Calibrate
-python calibrate.py run --model your-model.gguf
-
-# 7. Export the analysis your agent reads
-python calibrate.py export --profile _calibration_<label>.json --output AgentAnalysis.md
-
-# 8. Render the same findings as a page you can look at
-python calibrate.py report --profile _calibration_<label>.json
-
-# 9. Drop AgentAnalysis.md into your project root.
-#    Your agent reads it automatically.
+# 3. Point your harness at http://127.0.0.1:9090/v1 and use it normally.
 ```
 
-Two outputs, same data. `export` writes `AgentAnalysis.md` for an agent to
-read as standing instructions. `report` writes a self-contained HTML page for
-a person to look at: the rule, the distributions behind it, every candidate
-signal against what the run could actually detect, what repaired failures, and
-what is worth a follow-up run. No dependencies, no build step, no network —
-open the file or drop it on a static host.
+`calibrate setup` probes common local ports (`8080` llama-server, `1234` LM
+Studio, `11434` Ollama, `8000` vLLM), matches the loaded model to a profile in
+`examples/`, writes a settings file, and prints the exact command for Aider,
+Continue, Cline, or a generic start. See
+`examples/harness-integrations/README.md` for harness-specific configs.
 
-If the analysis later improves, you do not re-run the model:
+### If you do not have a profile yet
+
+The kit can still run in `observe` mode and record data. Once you have a log
+with outcomes, build a profile offline:
+
+```bash
+python calibrate.py learn --log proxy_YYYY-MM-DD.jsonl --output my_profile.json
+```
+
+Or run a full calibration from a task bank to generate a profile from scratch:
+
+```bash
+python calibrate.py run --model your-model.gguf
+python calibrate.py export --profile _calibration_<label>.json --output AgentAnalysis.md
+```
+
+The full calibration is the original offline path. It is still the right way to
+produce a robust profile when no example profile exists for your exact model and
+quantization.
+
+## Scope
+
+This is not a "know if your model is right about anything" tool. It calibrates
+against **benchmark-verifiable pass/fail tasks** — code with automated tests.
+Every entropy signal, threshold, and intervention rank comes from one question:
+did the generated code pass its tests, yes or no. It has not been tested on
+open-ended or subjective output (freeform Q&A, creative writing, anything
+without an automated correctness check) — the entropy signal there is unproven,
+not assumed to transfer. If your use case does not reduce to pass/fail, this is
+not calibrated for it.
+
+## The runtime proxy in detail
+
+### Response headers
+
+Non-streaming responses carry:
+
+- `X-Calibration-Verdict`
+- `X-Calibration-Profile`
+- `X-Calibration-Request-Id` — look up the full record later at
+  `/v1/calibration/request/{request_id}`
+- `X-Calibration-Regenerated` / `X-Calibration-Regeneration-Count` when in
+  gate mode
+
+Streaming clients get the same `request_id` in the final SSE chunk and can call
+the lookup endpoint after the stream.
+
+### The `calibration` payload
+
+When verbose mode is on, the response body includes a `calibration` object:
+
+```json
+{
+  "verdict": "likely_wrong",
+  "signal": {"name": "plateau_start_quartile", "value": 0.0, "threshold": -0.5, "direction": "high=bad"},
+  "predicted_failure_class": null,
+  "recommended_intervention": "test_retry",
+  "intervention_plan": [
+    {"intervention": "test_retry", "new_coverage": 7, "recovered": 7, "unique_recovered": 4},
+    {"intervention": "temp_retry", "new_coverage": 3, "recovered": 6, "unique_recovered": 1},
+    {"intervention": "test_retry", "when": "n_tokens below 3528.0541",
+     "predicted_error_types": ["assertion"], "recovered": 3, "attempted": 9, "recovery_rate": 0.33}
+  ],
+  "scope_note": "Profile for qwen3-4b-instruct calibrated 2026-09-05 on 108 generations."
+}
+```
+
+`intervention_plan` combines the greedy-set-cover escalation order with
+conditional rules from `signal_failure_routing`. That is the pre-test plan:
+before the tests run, the signal predicts which failure modes are likely and
+which repair strategy has the best recovery rate for them.
+
+### Nightly reanalysis
+
+The proxy can re-build the profile from recent records on a schedule:
+
+```bash
+calibrate proxy --reanalyze-at 02:00 --window-tasks 200 --window-hours 168
+```
+
+- `--window-tasks` keeps the N most recent unique tasks. Older tasks fall out of
+  the window.
+- `--window-hours` adds an age cutoff.
+- A candidate profile is promoted only if it is at least as good as the active
+  one on held-out data and not below chance. Older profiles are backed up to
+  `profiles.bak/`.
+
+This is the closed loop: today's work becomes tonight's training data; tomorrow
+uses the updated fingerprint.
+
+## What the full calibration still gives you
+
+A full `calibrate run` is the strongest way to build a profile when you do not
+have one. It:
+
+- Searches ~170 candidate statistics in a single generation pass.
+- Corrects for multiple comparisons.
+- Validates the winner on held-out records and held-out *tasks* (task-level
+  holdout is the check for "does this apply to new questions?").
+- Sweeps 7 recovery interventions and ranks them by coverage.
+- Exports `AgentAnalysis.md` that any agent reads as standing instructions.
+
+```bash
+python calibrate.py run --model your-model.gguf
+python calibrate.py report --profile _calibration_<label>.json
+python calibrate.py export --profile _calibration_<label>.json --output AgentAnalysis.md
+```
+
+`reanalyze` re-runs the analysis on saved raw data with no GPU time:
 
 ```bash
 python calibrate.py reanalyze --raw _calibration_<label>_raw.jsonl
 ```
 
-That rebuilds the profile and report from the generations already stored, so
-old runs stay comparable with new ones.
+## Reproducibility
 
-### One model is enough
-
-**You do not need two models.** The architect is optional and always was, and
-measured against the runs in `examples/` it is worth about three percent:
-
-| model | recoverable, all 7 strategies | recoverable, coder-only 3 | needs the architect |
-|---|---|---|---|
-| qwen3-4b-instruct | 30/33 (91%) | 29/33 (88%) | 1 failure (3%) |
-| granite-4.1-3b | 18/29 (62%) | 17/29 (59%) | 1 failure (3%) |
-
-Running coder-only keeps **97%** and **94%** of every recovery those runs
-could achieve, on one GPU with one download. The three coder-only strategies
-(`test_retry`, `temp_retry`, `skeleton_fill`) do nearly all the work; the
-four architect-driven ones between them uniquely rescued exactly one failure
-per model.
-
-Add an architect if you already have a second model loaded and want the
-planner→coder channel sweep and the cross-signal. Don't download one just for
-this.
-
-With an architect/planner model:
+Runs are reproducible by default: a fixed sampling seed means the same command
+produces the same generations. That is deliberate — a published result should be
+reproducible. It also means re-running the same command is not a second sample;
+change the seed to draw an independent sample:
 
 ```bash
-python calibrate.py run --model coder.gguf --architect architect.gguf
-python calibrate.py export \
-    --profile _calibration_<coder>.json \
-    --architect _calibration_<architect>.json \
-    --output AgentAnalysis.md
+python calibrate.py run --model your-model.gguf --repeats 10
+python calibrate.py run --model your-model.gguf --repeats 10 --seed 77
 ```
 
-Adaptive (minimum-compute) calibration — stops early when it has enough data:
-
-```bash
-python calibrate.py adaptive --model your-model.gguf
-```
-
-The older scripts (`_calibrate_pipeline.py`, `_calibrate_adaptive.py`,
-`export_playbook.py`) still work if you call them directly. You shouldn't
-need to.
-
-## Reproducibility, and how to actually re-test
-
-Runs are **reproducible by default**: a fixed sampling seed means the same
-command produces the same generations. That is deliberate — a published
-result should be reproducible.
-
-It also means **re-running the same command is not a second sample.** It
-replays the identical generations, byte for byte. If you re-run to check
-whether your signal is stable and get a perfect match, you have not validated
-anything; you have re-read the same data.
-
-To draw a genuinely independent sample from the same model and settings,
-change the seed:
-
-```bash
-python calibrate.py run --model your-model.gguf --repeats 10            # run 1
-python calibrate.py run --model your-model.gguf --repeats 10 --seed 77  # independent run 2
-```
-
-The seed is recorded in the profile and forms part of the checkpoint
-signature, so two seeds can never share a checkpoint or be silently mixed.
-
-`--probe-only` skips the repair sweep and answers the signal question alone,
-which makes a second sample cheap — usually minutes rather than hours.
-
-## Interrupted runs resume themselves
-
-Every probe generation and every intervention attempt is written to a
-checkpoint file the moment it finishes. If a run is interrupted — a crash,
-a reboot, a closed terminal, a machine that went to sleep — run the exact
-same command again and it picks up where it stopped. Completed work is
-reloaded, not regenerated.
-
-```bash
-python calibrate.py run --model your-model.gguf     # interrupted at 40%
-python calibrate.py run --model your-model.gguf     # resumes at 40%
-```
-
-Resume is deliberately strict. The checkpoint is reused only if the model,
-the full sampling preset, the repeat count, the thinking flag, the
-architect, the task list, and the pipeline version are all identical to the
-interrupted attempt. Change any of them and the old checkpoint is set aside
-as a `.stale` file and the run starts clean — half a run at one temperature
-and half at another is worse than no run at all.
-
-`--no-resume` forces a clean start. Checkpoint files are deleted
-automatically once a run completes.
-
-## Will my settings actually be used?
-
-Yes, and the run proves it rather than asking you to trust it. Every run
-opens with a table of the sampling values it is about to use and where each
-one came from:
-
-```
-  Sampling settings actually in use this run:
-    temp             = 0.0      [registry (card-verified)]
-    top_k            = 20       [registry (card-verified)]
-    top_p            = 0.8      [CLI override]
-    thinking         = False    [registry (card-verified)]
-```
-
-Three sources are possible:
-
-- **registry (card-verified)** — a preset shipped with the kit, taken from
-  the model's own card.
-- **CLI override** — a value you passed with `--temp` / `--top-p` /
-  `--top-k` / `--min-p` / `--repeat-penalty` / `--presence-penalty` /
-  `--thinking`.
-- **GENERIC DEFAULT (unverified)** — the kit has no preset for this model
-  and is falling back to neutral values it has not verified against
-  anything. This is flagged inline with `<-- UNVERIFIED`.
-
-The same information is written into the profile JSON as
-`config_provenance`, along with `pipeline_version` and an
-`unverified_preset` boolean. A result can always be traced back to the
-settings that produced it, and a run on unverified defaults says so in its
-own output file.
-
-**A generic default produces data, not an error.** The data is not
-trustworthy. If `calibrate.py models` says a model has no preset on file,
-look up its card and pass the values.
+Interrupted runs resume themselves from checkpoint. Change any setting and the
+old checkpoint is set aside as `.stale`.
 
 ## Requirements
 
-- Python 3.10+
-- `llama-cpp-python` and `numpy` (see `requirements.txt`)
-- A GGUF model (3-8B recommended, but any size works)
-- A GPU is recommended but not required. Works on NVIDIA CUDA, AMD ROCm,
-  Apple Metal, or CPU-only. CUDA is fastest; CPU works but takes longer.
-- The kit auto-detects available VRAM and system RAM. If your model fits
-  in your available memory, calibration will run.
+- Python 3.10+ (for the Python workflow), or the `dist/calibrate.exe` binary on
+  Windows.
+- `llama-cpp-python` and `numpy` (see `requirements.txt`) for full calibration.
+- A GGUF model (3-8B recommended).
+- A GPU is recommended but not required. Works on NVIDIA CUDA, AMD ROCm, Apple
+  Metal, or CPU-only.
 
-## How long does a run take?
-
-It depends on your hardware, the model, and — for Phase 2 — how often your
-model fails, which nobody knows until Phase 1 finishes. So measure it
-instead of guessing:
-
-```bash
-python calibrate.py estimate --model your-model.gguf
-```
-
-This loads the model, times a real generation, and prints a phase-by-phase
-estimate and a range. For reference, a 3B model at ~140 tokens/sec with no
-architect lands around 15 minutes; adding an architect roughly doubles
-Phase 2, and a larger model scales with its token rate.
-
-## Running long calibrations in the background (Windows)
-
-```powershell
-Start-Process cmd.exe -ArgumentList '/c','python calibrate.py run --model "your-model.gguf" > calib_run.log 2> calib_run.err.log' -NoNewWindow -PassThru
-```
-
-`Start-Process -RedirectStandardOutput/-RedirectStandardError` also works.
-It used to crash on line 1 in some configurations, because a background
-process with no attached console gets `sys.stdout = None` and the scripts
-called `sys.stdout.reconfigure(...)` unguarded. That call is now guarded
-everywhere, so neither launch style fails this way.
-
-Don't let the machine sleep mid-run, and don't assume a run is alive just
-because a log file exists and a PID came back. Check that the process is
-still running, that GPU utilization is non-zero (`nvidia-smi`), and that
-the log file is still growing. If it did die, just re-run the same command
-— it resumes.
+The runtime proxy itself only needs a local OpenAI-compatible inference server
+and a profile. It does not load the GGUF itself.
 
 ## Known limitations
 
-- **The `__subclasses__` sandbox escape is open.** See the Execution
-  sandbox section. The threat model is accidental damage from model
-  output, not a determined adversary.
-- **Scope is benchmark-verifiable pass/fail code tasks.** See Scope. The
-  entropy signal is not tested on open-ended or subjective output.
-- **The evidence base is small.** See Examples for exactly which models
-  have been calibrated and under which pipeline version.
+- **The `__subclasses__` sandbox escape is open.** The threat model is
+  accidental damage from model output, not a determined adversary.
+- **Scope is benchmark-verifiable pass/fail code tasks.** The entropy signal is
+  not tested on open-ended or subjective output.
+- **Signals are distribution-level only.** No intermediate-layer hidden states.
+- **The evidence base is small.** See Examples.
 
 ## Before you calibrate
 
-Check your model's config. The calibration sweeps sampling parameters
-around the model's recommended values — wrong starting values produce
-garbage data. Check `CORE_MODEL_CONFIGS.md` for verified configs, or check
-the model's HuggingFace card.
-
-The sweep discovers values — it does not hardcode them. It uses the
-card-recommended values as a starting point and explores around them.
-You don't tell it what to try; it tells you what worked.
-
-Common gotchas:
-- **Thinking models** need higher `max_tokens` (4096+) or they produce no
-  output — thinking tokens consume the budget silently
-- **Some models** require `presence_penalty` in instruct mode or outputs
-  degenerate — check the card
-- **Some models** are designed for greedy decoding (`temp=0.0`) — check
-  the card
-- **Some models** disable `top_k` — check the card
-
-See `METHODOLOGY.md` for the full knob reference and `CORE_MODEL_CONFIGS.md`
-for verified configs.
+Check your model's config. The calibration sweeps sampling parameters around the
+model's recommended values — wrong starting values produce garbage data. Check
+`CORE_MODEL_CONFIGS.md` or the model's HuggingFace card.
 
 ## Execution sandbox
 
-The calibrator includes a Python-level sandbox (`_sandbox.py`) that is
-auto-injected into every piece of model-generated code before it runs.
-The sandbox blocks:
-
-- Network access (`socket`, `create_connection`)
-- Process spawning (`subprocess`, `os.system/popen`)
-- `ctypes` (direct C function calls)
-- Dangerous os functions (`exec*`, `spawn*`, `fork`, `kill`, `chmod`,
-  `chown`, `symlink`, `link`)
-- File writes outside the task's temp directory
-- Blocked imports (`ctypes`, `multiprocessing`, `signal`, `pickle`,
-  `marshal`)
-
-The model's code only needs to read input files, process data, write
-output files, and import sibling modules — all within the temp dir. The
-sandbox blocks exactly the things the model's code should never do.
-
-**What the sandbox does NOT block:** escape via `__subclasses__`
-introspection, C extensions that bypass Python, memory exhaustion, CPU
-beyond the 15-second timeout. Threat model is accidental damage from
-model output, not a determined adversary. For hard sandboxing, run the
-calibrator inside a container, VM, or firejail — it works fine inside
-any of those.
-
-## Reflect and experiment
-
-After calibration, run `core_sweep.py` to analyze the results:
-
-```bash
-python core_sweep.py --profile _calibration_profile_<label>.json
-```
-
-This injects reflective prompts into your workspace:
-1. Investigate the raw data by hand — patterns the automated analysis
-   might have missed
-2. What trends do you see?
-3. What is yet untested?
-4. How would you test it?
-5. Now run the experiments
-6. Reflect on the process
-
-The pipeline analysis runs automatically — `export_playbook.py` renders
-all findings from the profile JSON. But the pipeline can only report what
-it measured. Investigating the raw data yourself is strongly recommended.
-
-## Contribute improvements back
-
-If your experiments produce a verified improvement over the stock
-baseline, run `federation.py`:
-
-```bash
-python federation.py --profile _calibration_profile_<label>.json
-```
-
-This runs the federation gate:
-1. Benchmarks your experimental branch against the stock baseline
-2. Sanitizes all data (scrubs PII, company names, private code)
-3. Shows a human y/n prompt with the diff and metrics
-4. **Track A (yes):** submits the diff + metrics to the developer
-5. **Track B (no):** submits a 4-sentence anonymized summary instead
-
-No telemetry is sent until a human explicitly approves it. See
-`LICENSE.md` for the grant-back terms.
+The calibrator includes a Python-level sandbox that blocks network access,
+process spawning, `ctypes`, and file writes outside the task temp directory.
+See `METHODOLOGY.md` for the threat model and what is not blocked.
 
 ## Examples
 
-`examples/` holds every calibration run, with raw records. **Read these before
-buying.** They disagree with each other, and that is the point.
+`examples/` holds every calibration run, with raw records. Read these before
+buying. They disagree with each other, and that is the point.
 
-### The signal exists. It is per-model, and it is not where the field looked.
+### Verified signals
 
-For `Qwen_Qwen3-4B-Instruct-2507-Q5_K_L.gguf`, the **first ten tokens** of a
-generation predict whether the finished code passes its tests. Confirmed on
-**three independent samples**, pre-registered before the confirming data
-existed:
+| model | bank | probes | failures | signal | transfer | recoverable |
+|---|---|---|---|---|---|---|
+| Qwen3-8B Q5_K_M (thinking) | 224-task | 224 | 37 | `think_frac` high=good | 0.838 mean, 100% above chance | 17/37 |
+| Qwen3-4B-Instruct-2507 Q5_K_L | 60-task | 108 | 20 | `max_entropy`/plateau high=bad | 0.73 mean, 92% above chance | 11/20 |
+| granite-4.1-3b Q5_K_M | 60-task | 60 | 8 | none — below chance | — | 4/8 |
+| mini-coder-4b Q8_0 | 18-task | 36 | 11 | none | — | 4/11 |
 
-| signal | direction | run 2 | run 3 | p |
-|---|---|---|---|---|
-| `first10_max` | high=good | +0.784 | **+0.765** | <0.0001 |
-| `first10_std` | high=good | +0.707 | **+0.670** | 0.0005 |
-| `phi_first10_mean` | high=bad | −0.594 | **−0.624** | 0.0014 |
-| `q_argmax` | high=good | +0.634 | **+0.821** | 0.00005 |
-| `q1_over_mean` | high=bad | −0.665 | **−0.630** | 0.0010 |
+Two models have usable signals that transfer to unseen tasks; two do not. That
+is the honest number, and it is why you run this rather than copy someone else's
+config.
 
-Effect sizes held to within 0.04 across independent samples.
+On the same data, the statistics everyone reports find nothing: `max_entropy`
+d=+0.17, `mean_entropy` d=+0.15. A short opening spike plus a long calm tail
+averages to the same number as a flat middling trajectory. Averaging across a
+generation destroys the signal; pooling across models cancels what survives. One
+prominent measure advertises being "comparable across models and tasks without
+threshold recalibration" — that is the assumption these results contradict.
 
-**What it means:** a correct generation opens with a brief sharp burst of
-genuine uncertainty — the model weighing alternatives — then settles. An
-incorrect one opens flat and uniformly committed. Early confidence predicts
-*wrongness*.
-
-**On the exact same data**, the statistics everyone reports find nothing:
-`max_entropy` d=+0.17 (p=0.39), `mean_entropy` d=+0.15 (p=0.46). A short
-opening spike followed by a long calm tail averages to the same number as a
-flat middling trajectory. Averaging over a whole generation destroys this
-signal by construction — and then pooling that across models cancels whatever
-survives.
-
-### What you should expect
-
-| model | probes | failures | usable signal | recoverable |
-|---|---|---|---|---|
-| Qwen3-4B-Instruct-2507 (Q5_K_L) | 180 ×3 | 32–33 | **yes** — early-window, replicated | 30/33 |
-| granite-4.1-3b (Q5_K_M) | 108 | 29 | none, at MDE d≥0.61 | 18/29 |
-| mini-coder-4b (Q8_0) | 36 | 11 | none | 4/11 |
-
-One of three models has a usable entropy signal. **That is the honest number,
-and it is why you run this rather than copy someone's config.** A model with
-no signal is a real answer — it tells you not to spend compute on a gate that
-buys nothing, and you still get the repair routing, which works on all three.
-
-### Scope: the file, not the family
-
-Every result above is scoped to one model, at one size, **at one
-quantization**. Entropy is a property of the logit distribution and
-quantization changes that distribution, so a Q4 of the same weights is a
-different subject and needs its own run. Profiles record the exact filename,
-the detected quantization tag and a file fingerprint; a run from a different
-file will not overwrite an existing profile.
-
-### What keeps per-model honest
-
-If every model gets its own story, no story can be wrong. Four checks run
-inside each single run:
-
-- a **permutation test**, so a direction is never read off the sign of a noisy
-  mean difference;
-- **Benjamini-Hochberg correction** across all ~43 candidate statistics, so
-  scanning cannot manufacture a winner;
-- a **held-out split** — signal chosen and threshold fitted on training
-  records, scored on records neither decision touched (qwen: train 0.631 →
-  test 0.707);
-- **`--seed`**, because re-running with the same seed replays identical
-  generations; a real second sample needs a different one, and the kit says so.
-
-Findings that survived those got pre-registered and re-tested on fresh data
-anyway. The full chain, including a withdrawn claim and a test that was
-designed wrong, is in `research/`.
-
-### The examples themselves
-
-- **`qwen_agents.md` / `qwen_report.html`** — the model with a signal. Also the
-  sharpest repair result: `test_retry` recovers **18/20 logic errors (90%)**
-  and **0/13 assertion errors**. Best strategy for one error type, worst for
-  the other.
-- **`granite_agents.md` / `granite_report.html`** — no usable signal. Repair
-  routing is the output.
-- **`mini-coder-4b_agents.md` / `mini-coder-4b_report.html`** — no signal, and
-  too few failures to run a held-out check. Says so rather than quoting a
-  number it cannot support.
-
-Every entry keeps its `_raw.jsonl`. `calibrate.py reanalyze` recomputes any
-past result from those records when the analysis improves, so old and new runs
-stay comparable without re-running a model.
-
-## File manifest
-
-| File | What it does |
-|---|---|
-| `SKILL.md` | Agent entry point — read this first. Full instructions for autonomous agents. |
-| `LICENSE.md` | Custom EULA with grant-back clause. Read before using. |
-| `METHODOLOGY.md` | Every knob, every phase, every signal. Read to understand what calibration does. |
-| `CORE_MODEL_CONFIGS.md` | Verified sampling configs for common GGUF models. Check before calibrating. |
-| `requirements.txt` | Python dependencies. |
-| `_calibrate_pipeline.py` | Full 4-phase calibration runner (probe -> sweep -> analyze -> recommend). |
-| `_calibrate_adaptive.py` | Minimum-compute adaptive calibration (stops early when enough data). |
-| `_calibration_signals.py` | Signal analysis, early-exit logic, bail thresholds. |
-| `_multifile_assembly.py` | Model loading, task definitions, prompts, code extraction, thinking stripping. |
-| `_solve_pipeline.py` | Entropy capture, generation with trajectories, architect generation, test execution. |
-| `_final_combined_test_v2.py` | Dynamic calibration and adaptive prompt functions. |
-| `_arch_skel_hard.py` | Hard coding tasks and tests (the calibration task suite). |
-| `_test_harness.py` | Test harness used by the solving pipeline. |
-| `_sandbox.py` | Python-level execution sandbox for model-generated code. |
-| `export_playbook.py` | Profile JSON -> AgentAnalysis.md exporter. |
-| `core_sweep.py` | Reflective prompt injection — analyze trends and propose experiments. |
-| `federation.py` | Local verification gate — benchmarks, sanitizes, human y/n, Track A/B submission. Submits to a webhook the developer operates separately. |
-| `examples/` | Pre-rendered analyses from two models showing opposite conclusions. |
-
-## How it works
-
-1. **Probe:** Run your model on calibration tasks. Capture entropy
-   trajectory, pass/fail, error type, time.
-2. **Intervention sweep:** For each failure, try all recovery
-   interventions in isolation (error feedback, temp retry, skeleton-fill,
-   architect prompt, architect trace short/long, decompose).
-3. **Analysis:** Rank entropy signals by separation. Compute coverage
-   matrix. Greedy set cover for intervention order. Per-error-type
-   effectiveness.
-4. **Export:** Render findings into `AgentAnalysis.md` with specific
-   numbers, negative results, and compute savings estimates.
-
-See `METHODOLOGY.md` for the full explanation.
-
-## Scope
-
-The pipeline can sweep large candidate spaces — it may generate 200+
-candidates to find the one that fixes an obscure bug. What calibration
-changes is **how efficiently** it searches.
-
-Where a calibrated signal exists it lets you order candidates and bail
-early. On every model calibrated so far, no entropy signal has survived
-significance testing, so in practice assume you run the full sweep. What
-calibration reliably buys today is the **repair order and the
-per-error-type routing** — which strategy to reach for when a generation
-fails, and when to stop retrying.
-
-What calibration does NOT do:
-- Give the model context it doesn't have
-- Improve multi-turn reasoning over thousands of lines (context/RAG problem)
-- Calibrate tool use, agentic loops, or long-horizon planning
-- Handle tasks with no deterministic pass/fail signal
-
-## Security and privacy
-
-- **No telemetry during execution.** Calibration runs entirely locally.
-- **Phone-home is gated.** `federation.py` blocks until benchmarking
-  completes AND a human presses y at a visible CLI prompt.
-- **Data sanitization.** All submitted data is scrubbed: PII, company
-  names, API keys, private variable names stripped before transmission.
-- **Boundary isolation.** `federation.py` only diffs files within the
-  `calibration-kit/` directory. It cannot read parent directories or
-  private source code.
-- **Track B fallback.** If you say no, only a 4-sentence anonymized
-  summary is sent — no code, no diffs, no identifiers.
-
-## Pricing
-
-Not currently for sale. The storefront is being rebuilt; pricing will be
-posted here when it is live.
-
-## License
-
-Custom source-available EULA with a grant-back clause. See `LICENSE.md`
-for full terms.
+See `CHANGELOG.md` for feature history and `METHODOLOGY.md` for the full
+statistical pipeline.

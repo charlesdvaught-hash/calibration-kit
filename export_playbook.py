@@ -178,17 +178,42 @@ def render_header(profile: Dict[str, Any], fmt: str,
         "methodology, not from the model itself. Each playbook stands alone."
     )
     lines.append("")
+    # Check whether this profile actually has a surviving entropy signal.
+    # The old text hardcoded "no entropy signal has survived significance
+    # testing" -- true when every model returned none, but a lie once any
+    # model's signal cleared correction. The scope boundary must reflect
+    # what THIS profile found, not a stale universal claim.
+    hv = profile.get("holdout_validation") or {}
+    thv = profile.get("task_holdout_validation") or {}
+    cov = profile.get("signal_coverage") or {}
+    nt = (cov.get("null_test") or {}) if cov.get("ran") else {}
+    has_signal = bool(
+        hv.get("selected_signal")
+        or thv.get("selected_signal")
+        or (cov.get("final_combination") and nt.get("usable"))
+    )
+    if has_signal:
+        signal_clause = (
+            "this model's calibration found a signal that separates correct "
+            "from incorrect generations -- see the entropy section below for "
+            "which signal, its direction, and whether it held up on unseen "
+            "tasks"
+        )
+    else:
+        signal_clause = (
+            "no entropy signal survived significance testing for this model, "
+            "so assume the full sweep unless the entropy section below says "
+            "otherwise"
+        )
     lines.append(
         "> **Scope boundary.** The pipeline can sweep large candidate spaces "
         "-- it may generate many candidates to find the one that fixes an "
         "obscure Python bug. What calibration changes is *how efficiently* "
         "it searches that space. Where a calibrated signal exists it lets "
-        "you order candidates and bail early; on every model calibrated so "
-        "far, no entropy signal has survived significance testing, so "
-        "assume the full sweep unless the entropy section below says "
-        "otherwise. What calibration reliably buys is the repair order and "
-        "the per-error-type routing: which strategy to reach for, and when "
-        "to stop. It does not give the model context it doesn't have -- if "
+        "you order candidates and bail early; " + signal_clause + ". "
+        "What calibration reliably buys is the repair order and the "
+        "per-error-type routing: which strategy to reach for, and when to "
+        "stop. It does not give the model context it doesn't have -- if "
         "the model can't see the bug, no amount of sweeping will produce "
         "the right answer."
     )
@@ -461,8 +486,10 @@ def render_entropy_signal(profile: Dict[str, Any], fmt: str) -> str:
                     f"-- do not act on it."
                 )
         else:
-            lines.append(f"Signal: max_entropy (separation {sep:.2f})")
-            lines.append(f"Direction: {direction}")
+            sig = st.get("signal") or "max_entropy"
+            sig_dir = st.get("direction") or direction
+            lines.append(f"Signal: {sig} (separation {sep:.2f})")
+            lines.append(f"Direction: {sig_dir}")
             lines.append(f"Threshold: {thresh:.4f} "
                          f"(balanced accuracy {accuracy:.2f}, chance 0.50)")
             lines.append(f"Permutation p: {ed.get('permutation_p', 'n/a')}, "
@@ -508,6 +535,20 @@ def render_entropy_signal(profile: Dict[str, Any], fmt: str) -> str:
                         + ". These are candidates for a pre-registered test on "
                           "a fresh run -- not findings, and not something to "
                           "act on.")
+            structural = scan.get("structural_best")
+            if structural:
+                lines.append("")
+                lines.append(
+                    f"Structural signal (reported, not a gate): "
+                    f"`{structural['signal']}` ({structural['direction']}, "
+                    f"d={structural['cohens_d']:+.3f}, "
+                    f"adjusted p={structural['p_adjusted']:.4f}). "
+                    "Length/thinking-budget statistics can reflect task shape "
+                    "or pipeline artifacts rather than wrongness, so they are "
+                    "never used as the sole gating signal — though they may "
+                    "appear inside product/ratio composites with entropy "
+                    "features, and they remain available for failure-type "
+                    "routing below.")
             lines.append("")
 
     # Sample size caveat
@@ -1019,6 +1060,89 @@ def render_error_routing(profile: Dict[str, Any], fmt: str) -> str:
     return "\n".join(lines)
 
 
+def render_signal_routing(profile: Dict[str, Any], fmt: str) -> str:
+    """Render signal-based pre-test failure routing.
+
+    This is the 'if it fails, try X first' layer. Unlike error-type routing
+    (which requires running tests), this uses the generation signal to predict
+    the failure mode and recommend an intervention before testing.
+    """
+    lines = []
+    lines.append("## Signal-based failure routing (pre-test)")
+    lines.append("")
+    lines.append(
+        "Which repair to try first, predicted from the generation signal "
+        "**before** you run tests. The signal tells you what kind of failure "
+        "to expect, which tells you which intervention to reach for."
+    )
+    lines.append("")
+
+    sfr = profile.get("signal_failure_routing") if fmt == "pipeline" else None
+
+    if not sfr or not sfr.get("ran"):
+        reason = sfr.get("reason", "not available") if sfr else "not in profile"
+        lines.append(f"> Not available: {reason}.")
+        lines.append("")
+        lines.append(
+            "> To get pre-test routing, run the full pipeline calibrator "
+            "(`_calibrate_pipeline.py`) with enough failures for pattern analysis."
+        )
+        lines.append("")
+        return "\n".join(lines)
+
+    split_sig = sfr.get("split_signal", "?")
+    threshold = sfr.get("split_threshold", 0)
+    sep = sfr.get("separation_score", 0)
+
+    lines.append(
+        f"Failures split on **{split_sig}** at {threshold} "
+        f"(separation score {sep:.2f}, "
+        f"{'stable' if sfr.get('stable') else 'provisional'})."
+    )
+    lines.append("")
+
+    # Routing rules table
+    rules = sfr.get("routing_rules", [])
+    if rules:
+        lines.append("| Signal condition | Predicted failures | Try first | Recovery |")
+        lines.append("|---|---|---|---|")
+        for rule in rules:
+            types = ", ".join(rule["predicted_error_types"]) if rule["predicted_error_types"] else "various"
+            lines.append(
+                f"| {rule['when']} | {types} | "
+                f"{rule['recommended_first']} | "
+                f"{rule['recovery_rate']:.0%} ({rule['recovered']}/{rule['attempted']}) |"
+            )
+        lines.append("")
+
+    # Cluster details
+    for cluster in sfr.get("clusters", []):
+        label = cluster["label"]
+        count = cluster["count"]
+        sig_range = cluster.get("signal_range", [0, 0])
+        sig_mean = cluster.get("signal_mean", 0)
+        dom = ", ".join(f"{t['type']}({t['count']})" for t in cluster.get("dominant_error_types", []))
+        rec_rate = cluster.get("recovery_rate", 0)
+
+        lines.append(f"### Cluster: {label} ({count} failures)")
+        lines.append("")
+        lines.append(f"- **Signal range:** {sig_range[0]}–{sig_range[1]} (mean {sig_mean})")
+        lines.append(f"- **Dominant errors:** {dom}")
+        lines.append(f"- **Overall recovery rate:** {rec_rate:.0%}")
+        lines.append(f"- **Intervention ranking:**")
+        for ir in cluster.get("intervention_ranking", []):
+            lines.append(f"  - {ir['intervention']}: {ir['recovered']}/{ir['attempted']} "
+                        f"({ir['rate']:.0%})")
+        lines.append("")
+
+    note = sfr.get("note", "")
+    if note:
+        lines.append(f"> {note}")
+        lines.append("")
+
+    return "\n".join(lines)
+
+
 def render_planner_coder_channel(profile: Dict[str, Any], fmt: str,
                                  arch_profile: Optional[Dict[str, Any]] = None,
                                  arch_fmt: Optional[str] = None) -> str:
@@ -1308,6 +1432,7 @@ def render_playbook(profile: Dict[str, Any],
         render_negative_results(profile, fmt),
         render_intervention_order(profile, fmt),
         render_error_routing(profile, fmt),
+        render_signal_routing(profile, fmt),
     ]
 
     # Planner->coder channel only if architect provided

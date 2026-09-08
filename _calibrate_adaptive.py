@@ -631,10 +631,18 @@ def main():
     parser.add_argument("--min-p", type=float, default=None)
     parser.add_argument("--repeat-penalty", type=float, default=None)
     parser.add_argument("--presence-penalty", type=float, default=None)
+    parser.add_argument("--gen-timeout", type=float, default=None,
+                        help="Wall-clock budget in seconds for a single "
+                             "generation; one that exceeds it is aborted and "
+                             "scored as a failure. Default: no limit.")
     thinking_group = parser.add_mutually_exclusive_group()
     thinking_group.add_argument("--thinking", dest="thinking", action="store_true", default=None)
     thinking_group.add_argument("--no-thinking", dest="thinking", action="store_false")
     args = parser.parse_args()
+
+    if args.gen_timeout:
+        sp.set_gen_timeout(args.gen_timeout)
+        print(f"[timeout] per-generation budget: {args.gen_timeout:.0f}s", flush=True)
 
     global MODELS_TO_CALIBRATE, ARCHITECT_CONFIG
     if args.model:

@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import json
 """Calibration Kit — single entry point.
 
 Everything the kit does runs through this one command. The underlying
@@ -46,6 +47,7 @@ import os
 import sys
 import argparse
 import time
+from pathlib import Path
 
 BENCH = os.path.dirname(os.path.abspath(__file__))
 if BENCH not in sys.path:
@@ -76,6 +78,10 @@ def _add_preset_flags(p):
                         "expects <think> blocks)")
     g.add_argument("--no-thinking", dest="thinking", action="store_false",
                    help="Force non-thinking-mode handling")
+    p.add_argument("--no-think", dest="no_think", action="store_true",
+                   help="Append /no_think to every prompt (Qwen3 dual-mode "
+                        "soft switch — suppresses spontaneous reasoning; other "
+                        "families ignore the token)")
     p.add_argument("--gen-timeout", type=float, default=None,
                    help="Wall-clock budget in seconds for a single generation. "
                         "A generation that exceeds it is aborted and scored as "
@@ -122,6 +128,8 @@ def _forward_preset_flags(args):
         out.append("--thinking")
     elif args.thinking is False:
         out.append("--no-thinking")
+    if getattr(args, "no_think", False):
+        out.append("--no-think")
     if getattr(args, "max_tokens", None) is not None:
         out += ["--max-tokens", str(args.max_tokens)]
     return out
@@ -400,17 +408,168 @@ def cmd_proxy(args):
     """Run the OpenAI-compatible calibration proxy."""
     from calibration_proxy.config import ProxyConfig
     from calibration_proxy.proxy import ProxyApp
-    cfg = ProxyConfig(
-        upstream_url=args.upstream,
-        listen_host=args.host,
-        listen_port=args.port,
-        profile_path=args.profile,
-        log_path=args.log,
-        mode=args.mode,
-        top_logprobs=args.top_logprobs,
-        dashboard_enabled=not args.no_dashboard,
-    )
+    from calibration_proxy.settings import (load_settings,
+                                            settings_to_proxy_config)
+    settings = load_settings(args.config)
+    if not settings:
+        settings = {}
+    # CLI flags override the settings file.
+    cli = {
+        "upstream_url": args.upstream,
+        "listen_host": args.host,
+        "listen_port": args.port,
+        "profile_path": args.profile,
+        "profiles_dir": args.profiles_dir,
+        "log_path": args.log,
+        "log_dir": args.log_dir,
+        "mode": args.mode,
+        "top_logprobs": args.top_logprobs,
+        "max_regenerations": args.max_regenerations,
+        "regen_temp_bump": args.regen_temp_bump,
+        "inject_notes": args.inject_notes,
+        "dashboard_enabled": not args.no_dashboard,
+        "window_tasks": args.window_tasks,
+        "window_hours": args.window_hours,
+        "reanalyze_at": args.reanalyze_at,
+    }
+    for k, v in cli.items():
+        if v not in (None, ""):
+            settings[k] = v
+    cfg = settings_to_proxy_config(settings)
     ProxyApp(cfg).run()
+
+
+def cmd_learn(args):
+    """Re-analyze a proxy JSONL log into a profile."""
+    from calibration_proxy.learn import analyze_log
+    out = args.output or f"_calibration_{Path(args.log).stem}_learned.json"
+    try:
+        paths = analyze_log(args.log, out)
+        if isinstance(paths, str):  # single-mode logs return one path
+            paths = [paths]
+        for p in paths:
+            print(f"Learned profile written: {p}")
+        if len(paths) > 1:
+            print("Mixed-mode log split into per-mode profiles — thinking and "
+                  "non-thinking fingerprints are never pooled.")
+        return 0
+    except Exception as e:
+        print(f"ERROR: {e}")
+        return 1
+
+
+def cmd_config(args):
+    """Initialize or edit the proxy settings file."""
+    from calibration_proxy.settings import (init_settings, load_settings,
+                                            save_settings)
+    if args.init:
+        path = init_settings(args.file)
+        print(f"Created default settings at: {path}")
+        return 0
+    if args.set:
+        settings = load_settings(args.file)
+        for pair in args.set:
+            if "=" not in pair:
+                print(f"ERROR: --set requires KEY=VALUE, got: {pair}")
+                return 1
+            k, v = pair.split("=", 1)
+            # Try to preserve numbers/booleans.
+            try:
+                v = json.loads(v)
+            except Exception:
+                pass
+            settings[k] = v
+        path = save_settings(settings, args.file)
+        print(f"Updated settings at: {path}")
+        return 0
+    settings = load_settings(args.file)
+    path = save_settings(settings, args.file)
+    print(f"Settings file: {path}")
+    print(json.dumps(settings, indent=2, sort_keys=True))
+    return 0
+
+
+def cmd_setup(args):
+    """Interactive one-time setup: detect backend, model, profile, and
+    produce harness config snippets."""
+    import asyncio
+    import aiohttp
+    from calibration_proxy.backend_probe import BackendProbe
+    from calibration_proxy.profile_manager import find_profile_for_model
+    from calibration_proxy.settings import (init_settings, load_settings,
+                                            save_settings)
+
+    async def _probe():
+        probe = BackendProbe(args.upstream or "http://127.0.0.1:8080")
+        async with aiohttp.ClientSession() as session:
+            return await probe.probe(session)
+
+    info = asyncio.run(_probe())
+    if not info.get("reachable"):
+        print("No local OpenAI-compatible backend found on common ports.")
+        print("Start llama-server, LM Studio, Ollama, or vLLM first.")
+        return 1
+
+    url = info.get("url")
+    model = info.get("selected_model", "unknown")
+    profiles_dir = args.profiles_dir or "examples"
+    profile_path = find_profile_for_model(model, profiles_dir)
+    harness_model = model
+    if profile_path:
+        with open(profile_path, encoding="utf-8") as f:
+            profile = json.load(f)
+        harness_model = (profile.get("model_label") or
+                         Path(model).stem or
+                         model)
+
+    cfg_path = init_settings(args.config)
+    settings = load_settings(args.config) or {}
+    settings["upstream_url"] = url
+    if profile_path:
+        settings["profiles_dir"] = str(Path(profiles_dir).resolve())
+    else:
+        settings["profiles_dir"] = None
+        print(f"No matching profile found in {profiles_dir}; proxy will run in observe/no_signal mode.")
+    settings["mode"] = args.mode or settings.get("mode", "observe")
+    settings["listen_port"] = args.port or settings.get("listen_port", 9090)
+    if args.reanalyze_at:
+        settings["reanalyze_at"] = args.reanalyze_at
+    settings["window_tasks"] = args.window_tasks if args.window_tasks is not None else 200
+    settings["window_hours"] = args.window_hours if args.window_hours is not None else 0
+    save_path = save_settings(settings, args.config)
+
+    proxy_port = settings["listen_port"]
+
+    print(f"\nDetected backend: {url}")
+    print(f"Model:            {model}")
+    print(f"Profile match:    {profile_path or 'none (observe-only)'}")
+    print(f"Settings written: {save_path}")
+    print(f"Proxy will run:   calibrate proxy --config \"{save_path}\"")
+
+    print(f"\nPoint your harness at http://127.0.0.1:{proxy_port}/v1")
+
+    if args.harness in (None, "aider"):
+        print(f"\nAider:")
+        print(f"  aider --model \"openai/{harness_model}\" --openai-api-base http://127.0.0.1:{proxy_port}/v1 --openai-api-key unused --message \"<your instruction>\" <files>")
+    if args.harness in (None, "continue"):
+        print(f"\nContinue (add to ~/.continue/config.json models array):")
+        print(json.dumps({
+            "title": "Calibration Proxy",
+            "provider": "openai",
+            "apiBase": f"http://127.0.0.1:{proxy_port}/v1",
+            "apiKey": "unused",
+            "model": harness_model,
+        }, indent=2))
+    if args.harness in (None, "cline"):
+        print(f"\nCline (VS Code settings):")
+        print(f'  OpenAI-compatible base URL: http://127.0.0.1:{proxy_port}/v1')
+        print(f'  API key: unused')
+        print(f'  Model: {harness_model}')
+
+    if args.harness == "all" or args.harness is None:
+        print(f"\nStart the proxy with:")
+        print(f"  calibrate proxy --config \"{save_path}\"")
+    return 0
 
 
 def build_parser():
@@ -424,6 +583,24 @@ def build_parser():
 
     sp_models = sub.add_parser("models", help="List visible GGUF files")
     sp_models.set_defaults(func=cmd_models)
+
+    sp_learn = sub.add_parser("learn",
+                              help="Re-analyze a proxy JSONL log into a profile")
+    sp_learn.add_argument("--log", required=True,
+                          help="Proxy JSONL log to re-analyze")
+    sp_learn.add_argument("--output", default=None,
+                          help="Output profile path")
+    sp_learn.set_defaults(func=cmd_learn)
+
+    sp_cfg = sub.add_parser("config",
+                            help="Initialize or edit proxy settings JSON")
+    sp_cfg.add_argument("--file", default=None,
+                        help="Settings file path (default: ~/.config/calibration-kit/settings.json)")
+    sp_cfg.add_argument("--init", action="store_true",
+                        help="Write a default settings file if missing")
+    sp_cfg.add_argument("--set", action="append", default=[],
+                        help="Set a key=value (can be used multiple times)")
+    sp_cfg.set_defaults(func=cmd_config)
 
     sp_est = sub.add_parser("estimate",
                             help="Measure this machine's speed and estimate "
@@ -497,22 +674,58 @@ def build_parser():
     sp_cv.add_argument("arch_profile")
     sp_cv.set_defaults(func=cmd_converge)
 
+    sp_setup = sub.add_parser("setup",
+                              help="One-time setup: detect backend and print harness config")
+    sp_setup.add_argument("--config", default=None,
+                          help="Settings file to write (default: user config dir)")
+    sp_setup.add_argument("--upstream", default=None,
+                          help="Primary backend URL to try first")
+    sp_setup.add_argument("--profiles-dir", default=None,
+                          help="Directory to search for matching profiles")
+    sp_setup.add_argument("--mode", choices=("observe", "gate"), default="observe")
+    sp_setup.add_argument("--port", type=int, default=None,
+                          help="Proxy port to use in generated config")
+    sp_setup.add_argument("--reanalyze-at", default="02:00",
+                          help="Nightly reanalysis time (HH:MM)")
+    sp_setup.add_argument("--window-tasks", type=int, default=None)
+    sp_setup.add_argument("--window-hours", type=int, default=None)
+    sp_setup.add_argument("--harness", choices=("aider", "continue", "cline", "all"),
+                          default=None,
+                          help="Only show config for one harness")
+    sp_setup.set_defaults(func=cmd_setup)
+
     sp_px = sub.add_parser("proxy",
                            help="Run the OpenAI-compatible calibration proxy")
-    sp_px.add_argument("--upstream", default="http://127.0.0.1:8080",
+    sp_px.add_argument("--config", default=None,
+                       help="Settings JSON file (overrides env, overridden by flags)")
+    sp_px.add_argument("--upstream", default=None,
                        help="Upstream OpenAI-compatible server URL")
-    sp_px.add_argument("--host", default="127.0.0.1",
+    sp_px.add_argument("--host", default=None,
                        help="Host to listen on")
-    sp_px.add_argument("--port", type=int, default=9090,
+    sp_px.add_argument("--port", type=int, default=None,
                        help="Port to listen on")
     sp_px.add_argument("--profile", default=None,
                        help="Profile JSON to score responses with")
+    sp_px.add_argument("--profiles-dir", default=None,
+                       help="Directory of profiles; auto-selected by model")
     sp_px.add_argument("--log", default=None,
                        help="Path to append-only request log")
-    sp_px.add_argument("--mode", choices=("observe", "gate"), default="observe")
-    sp_px.add_argument("--top-logprobs", type=int, default=20)
+    sp_px.add_argument("--log-dir", default=None,
+                       help="Directory for dated proxy logs")
+    sp_px.add_argument("--mode", choices=("observe", "gate"), default=None)
+    sp_px.add_argument("--top-logprobs", type=int, default=None)
+    sp_px.add_argument("--max-regenerations", type=int, default=None)
+    sp_px.add_argument("--regen-temp-bump", type=float, default=None)
+    sp_px.add_argument("--inject-notes", action="store_true",
+                       help="Append a short calibration note to assistant content (opt-in)")
     sp_px.add_argument("--no-dashboard", action="store_true",
                        help="Disable the local dashboard/status page")
+    sp_px.add_argument("--window-tasks", type=int, default=None,
+                       help="Rolling window size in unique tasks for reanalysis (0 = all)")
+    sp_px.add_argument("--window-hours", type=int, default=None,
+                       help="Rolling window age in hours for reanalysis (0 = all)")
+    sp_px.add_argument("--reanalyze-at", default=None,
+                       help="Nightly reanalysis time as HH:MM (e.g. 02:00). Disabled if not set.")
     sp_px.set_defaults(func=cmd_proxy)
 
     return p

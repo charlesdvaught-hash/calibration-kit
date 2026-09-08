@@ -22,7 +22,8 @@ _KNOWN_SPECIAL_TOKENS = {
 }
 
 
-def _is_structural_token(token: str, structural_tokens: Optional[Set[str]] = None) -> bool:
+def _is_structural_token(token: str, structural_tokens: Optional[Set[str]] = None,
+                         structural_stripped: Optional[Set[str]] = None) -> bool:
     """Classify a token as structural (whitespace/punctuation/special).
 
     Mirrors `build_structural_blacklist()` in `_solve_pipeline.py`, but works on
@@ -30,6 +31,8 @@ def _is_structural_token(token: str, structural_tokens: Optional[Set[str]] = Non
     A profile may supply an exact `structural_tokens` set for higher fidelity.
     """
     if structural_tokens is not None and token in structural_tokens:
+        return True
+    if structural_stripped is not None and token.strip() in structural_stripped:
         return True
     if not token:
         return True
@@ -62,6 +65,7 @@ class APIEntropyTrajectory:
     ):
         self.structural_tokens = structural_tokens
         self.thinking_markers = thinking_markers or set()
+        self._structural_stripped = {s.strip() for s in self.structural_tokens or [] if s.strip()}
         self.topk = topk
         self.plateau_threshold = plateau_threshold
 
@@ -100,8 +104,15 @@ class APIEntropyTrajectory:
         eps = 1e-10
         kl = 0.0
         for k, p in cur.items():
+            if p <= 0:
+                continue
             q = prev.get(k, eps)
-            kl += p * math.log(p / max(q, eps))
+            if q <= 0:
+                q = eps
+            ratio = p / q
+            if ratio <= 0:
+                continue
+            kl += p * math.log(ratio)
         return kl
 
     def add(self, token_entry: Dict[str, Any]) -> None:
@@ -113,17 +124,19 @@ class APIEntropyTrajectory:
         self._pos += 1
 
         token_str = token_entry.get("token", "")
-        chosen_logprob = token_entry.get("logprob", 0.0)
+        chosen_logprob = float(token_entry.get("logprob")
+                               if token_entry.get("logprob") is not None else 0.0)
         top = token_entry.get("top_logprobs") or []
 
         if not top:
             # No distribution available; we cannot compute features for this token.
             # Still count it for token totals.
-            if _is_structural_token(token_str, self.structural_tokens):
+            if _is_structural_token(token_str, self.structural_tokens, self._structural_stripped):
                 self.structural.append(0.0)
             return
 
-        top_logprobs = [t.get("logprob", -1e9) for t in top]
+        top_logprobs = [float(t.get("logprob")
+                              if t.get("logprob") is not None else -1e9) for t in top]
         top_tokens = [t.get("token", "") for t in top]
         probs = self._softmax(top_logprobs)
 
@@ -133,14 +146,17 @@ class APIEntropyTrajectory:
         margin = (probs[sorted_idx[0]] - probs[sorted_idx[1]]) if len(sorted_idx) > 1 else 0.0
 
         # Surprisal and rank of the *chosen* token.
-        surprisal = -chosen_logprob
-        rank = len(top) + 1
+        surprisal = float(-chosen_logprob)
+        chosen_idx = None
         for i, t in enumerate(top):
-            if t.get("token") == token_str:
-                # Refine with logprob match to avoid collision on repeated token strings.
-                if abs(t.get("logprob", 0.0) - chosen_logprob) < 1e-6:
-                    rank = i + 1
-                    break
+            if t.get("token") == token_str and abs(t.get("logprob", 0.0) - chosen_logprob) < 1e-6:
+                chosen_idx = i
+                break
+        if chosen_idx is not None:
+            # Rank is the chosen token's position in the probability-sorted top-N.
+            rank = sorted_idx.index(chosen_idx) + 1
+        else:
+            rank = len(top) + 1
 
         # KL vs previous distribution.
         cur_dist = dict(zip(top_tokens, probs))
@@ -169,7 +185,7 @@ class APIEntropyTrajectory:
             self.think_boundary = pos + 1  # 1-based token count, matches kit
 
         # Structural vs semantic split.
-        if _is_structural_token(token_str, self.structural_tokens):
+        if _is_structural_token(token_str, self.structural_tokens, self._structural_stripped):
             self.structural.append(ent)
             return
 
@@ -229,9 +245,13 @@ class APIEntropyTrajectory:
 
         max_idx = int(max(range(n), key=lambda i: s[i]))
         max_val = s[max_idx]
-        spike_quartile = min(3, max_idx * 4 // n)
-
+        # Quartile boundaries match the quartile_ents chunks below (the last
+        # chunk absorbs the remainder when n is not divisible by 4). Must stay
+        # identical to _calibrate_pipeline so a profile's fitted threshold
+        # compares like with like.
         qsize = max(1, n // 4)
+        spike_quartile = min(3, max_idx // qsize)
+
         quartile_ents = []
         for q in range(4):
             start = q * qsize
@@ -299,7 +319,7 @@ class APIEntropyTrajectory:
             "n_tokens": n_total,
             "n_semantic": n_sem,
             "plateau": plateau,
-            "plateau_start_quartile": min(3, plateau_start * 4 // n) if plateau_start >= 0 else -1,
+            "plateau_start_quartile": min(3, plateau_start // qsize) if plateau_start >= 0 else -1,
             "spike_quartile": spike_quartile,
             "spike_token_idx": max_idx,
             "spike_relative_pos": max_idx / n,
@@ -347,6 +367,37 @@ class APIEntropyTrajectory:
 
         out.update(shape_features(out))
         return out
+
+
+def detect_mode(entropy: Optional[Dict[str, Any]]) -> str:
+    """'thinking' if the generation contained a detected thinking block,
+    else 'nonthinking'.
+
+    The ground truth is what the model emitted, not what the request asked
+    for: a `/no_think` request the model ignores still produced thinking
+    tokens. Detection uses the recorded think boundary/fraction. A thinking
+    generation truncated before its close marker reads as 'nonthinking' —
+    those are degenerate records anyway.
+    """
+    ent = entropy or {}
+    if ent.get("think_boundary") or (ent.get("think_frac") or 0) > 0.02:
+        return "thinking"
+    return "nonthinking"
+
+
+def profile_mode(profile: Optional[Dict[str, Any]]) -> Optional[str]:
+    """The generation mode a profile was calibrated on, or None if the
+    profile predates mode tracking (learned profiles and pipeline profiles
+    both stamp it; anything older is treated as unknown rather than
+    assumed)."""
+    p = profile or {}
+    mode = p.get("generation_mode")
+    if mode in ("thinking", "nonthinking"):
+        return mode
+    cfg = p.get("config") or {}
+    if "thinking" in cfg:
+        return "thinking" if cfg["thinking"] else "nonthinking"
+    return None
 
 
 def from_logprobs(logprobs_content: List[Dict[str, Any]], **kwargs) -> Dict[str, Any]:

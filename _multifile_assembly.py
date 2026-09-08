@@ -94,7 +94,9 @@ TASKS = [
             "and writes the matching rows as JSON. Accept args: --input <csv_path>, "
             "--column <name>, --value <val>, --output <json_path>. "
             "Print 'Filtered N rows' to stdout. "
-            "Handle missing input file with a clear error message and exit code 1."
+            "Handle missing input file with a clear error message and exit code 1. "
+            "Handle a column name that does not exist in the CSV the same way: "
+            "a clear error message and a nonzero exit code, not a crash."
         ),
         "siblings": [
             {
@@ -196,6 +198,8 @@ print('PASS')
         "task_desc": (
             "Write a CLI tool that loads records from a JSON file, groups them by a column, "
             "sums another column per group, and saves the report as JSON. "
+            "The output JSON is a plain object mapping each group name to its "
+            "sum — no wrapper keys — so an empty input file produces {}. "
             "Accept args: --input <json_path>, --group-by <column>, --sum <column>, --output <json_path>. "
             "Print 'Report saved with N groups' to stdout. "
             "Handle missing input file with exit code 1."
@@ -377,7 +381,8 @@ print('PASS')
             "and writes validation errors to an output file. "
             "Accept args: --input <json_path>, --schema <schema_path>, --output <error_path>. "
             "Exit 0 if valid, exit 1 if validation errors found. "
-            "Write the list of error strings to the output file."
+            "Always write the output file: the list of error strings, which is "
+            "an empty list when the data is valid."
         ),
         "siblings": [
             {
@@ -1590,14 +1595,24 @@ def extract_code(text):
         # Has closing tag — strip everything up to and including it
         text = text[thinking_end + len(_THINK_END):]
     elif text.lstrip().startswith(_THINK_START):
-        # Truncated thinking: opening tag but no closing tag.
-        # The model ran out of tokens during thinking. Strip the thinking
-        # prefix and return whatever is left (likely empty or partial).
-        text = text.lstrip()[len(_THINK_START):]
-        # If there's no code-like content left, return empty
-        if not any(line.strip().startswith(('def ', 'class ', 'import ', 'from '))
-                   for line in text.splitlines()):
-            return ""
+        # Truncated thinking: opening tag but no closing tag. The model ran
+        # out of tokens mid-reasoning. Reasoning traces routinely contain
+        # lines that look like code ("def foo(...)" in prose), so the old
+        # "keep it if any line starts with def/import" check graded a
+        # truncated thinking trace as a syntax error instead of an empty
+        # answer. Instead, salvage only from a clear answer boundary: the
+        # first code fence, or the first blank line. If neither exists,
+        # return empty so the failure classifies as empty_output.
+        rest = text.lstrip()[len(_THINK_START):].lstrip()
+        code_start = rest.find("```")
+        if code_start != -1:
+            text = rest[code_start:]
+        else:
+            blank = rest.find("\n\n")
+            if blank != -1:
+                text = rest[blank + 2:]
+            else:
+                return ""
 
     # Try markdown code block first (most common). Accept any language tag
     # (or none) after the fence -- models sometimes wrap Python in a

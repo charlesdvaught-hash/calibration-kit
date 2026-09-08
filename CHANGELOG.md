@@ -1,5 +1,388 @@
 # Changelog
 
+## 2026.09.07 (audit) — math/grading repairs ported from the public probe
+
+The free `probe.py` was rewritten with stricter statistics; this entry ports
+the fixes that are *correctness* issues, not simplifications, back into the
+pro kit. Nothing was removed — every change is a repair or an addition.
+
+### Fixes
+
+- **`cohens_d` denominator** (`_calibrate_pipeline.py`): pooled around the
+  grand mean instead of pooled within-group SD, which inflated the denominator
+  by the between-group difference and deflated every reported |d|. The bug was
+  strictly conservative — it only ever shrank effect sizes — so published
+  directions and verdicts stand; new runs will report larger, correct values.
+- **`spike_quartile` / `plateau_start_quartile`** (pipeline *and*
+  `calibration_proxy/feature_extract.py`): `idx * 4 // n` disagreed with the
+  `quartile_entropies` chunk boundaries when n wasn't divisible by 4. Both now
+  use `// qsize` so the label matches the chunks the quartile features are
+  computed from. Proxy and pipeline must compute these identically — a fitted
+  threshold compares live proxy features against pipeline-fitted values.
+- **`test_function_code` TimeoutExpired crash** (`_arch_skel_hard.py`):
+  `subprocess.run(timeout=...)` had no `except` — one hung test (an infinite
+  loop in generated code) killed the entire calibration run. Now recorded as a
+  `TIMEOUT` failure.
+- **Unclosed thinking blocks** (`_multifile_assembly.py` `extract_code`):
+  truncated `<think>` output was kept if any leftover line looked like code —
+  but reasoning traces mention `def foo(...)` in prose, so truncated thinking
+  graded as `syntax` instead of `empty_output`. Now salvages only from a clear
+  boundary (code fence or blank line), else returns empty.
+- **`classify_error`** now takes a per-failure majority vote (was: first match
+  on joined failure text, so one stray "expected" could mask several real
+  type_errors) and adds `value_error`, `key_error`, `other` categories.
+
+### Additions
+
+- **Structural-signal gating policy**: `n_tokens`, `n_semantic`, `think_frac`,
+  `think_boundary` can no longer be the sole gate. They remain in the scan,
+  remain eligible inside product/ratio composites with entropy features, are
+  reported as `signal_scan.structural_best` for transparency, and stay
+  available for failure-*type* routing — a budget/length signal may predict
+  *how* a model fails without being evidence *that* it failed.
+- **Composite candidates**: `n_tokens`/`think_frac` × and ÷ entropy features
+  are now generated in `shape_features` and tested under the same BH
+  correction as every other candidate.
+- **Thinking/non-thinking mode separation** (proxy): thinking and
+  non-thinking generations have different fingerprints and are no longer
+  pooled. Every logged record is stamped with `generation_mode` (detected
+  from what the model emitted, not what was requested); `learn` splits a
+  mixed log into one profile per mode; the nightly refresh only relearns
+  from same-mode records; and a profile that knows its mode refuses to gate
+  a generation in the other (`out_of_scope`, "the fingerprint does not
+  transfer"). Profiles without a mode stamp apply to both.
+- **`--no-think` flag**: appends `/no_think` to every prompt (Qwen3 dual-mode
+  soft switch). Distinct from `--no-thinking`, which only changes output
+  handling — without it, a Qwen3 can still spontaneously reason and fill the
+  token budget with thinking, contaminating a "non-thinking" calibration.
+- **`failure_type_mix`** in every profile: the Counter of failure types plus
+  an `all_same_type` warning — a model that only fails one way may not expose
+  a robust wrongness signature.
+- Report additions: structural-signal transparency note in text report, HTML
+  report, and exported playbook; explicit note when a holdout half contained
+  zero actual failures.
+
+### Note on existing artifacts
+
+Profiles generated before this release carry |d| values computed with the
+biased denominator (strictly conservative — real effects looked smaller than
+they were). Regenerate with `calibrate reanalyze --raw <file>.jsonl` on saved
+raws — no GPU needed — to see corrected numbers.
+
+---
+
+## 2026.09.07 — the product becomes a runtime calibration layer
+
+This release changes what the kit is *for*. It began as an offline profiler
+that ran a task bank and exported an `AgentAnalysis.md`. That still exists,
+but the main path is now:
+
+1. Install the binary.
+2. Run `calibrate setup` once. It finds your local backend, matches a profile,
+   and prints the harness command.
+3. Run `calibrate proxy`. It sits between your harness and the backend,
+   records every request, scores live generations, and re-learns from the
+   last window of work every night.
+
+The kit is now a closed-loop runtime layer, not just a report generator.
+
+### What's new in this release
+
+**1. Self-setup wizard.** `calibrate setup` auto-detects local OpenAI-compatible
+backends on common ports (`8080` llama-server, `1234` LM Studio, `11434`
+Ollama, `8000` vLLM), matches the loaded model to a profile, writes a
+`settings.json`, and prints the exact start command for Aider, Continue, Cline,
+LocalHarness, or mini-swe-agent.
+
+**2. Rolling-window nightly reanalysis.** `calibrate proxy --reanalyze-at 02:00
+--window-tasks 200` keeps the last 200 unique tasks and re-runs the calibration
+pipeline on that window every night. `--window-hours` adds an age cutoff. The
+profile fingerprint drifts with the actual task pool.
+
+**3. Intervention plan in every response.** The proxy's `calibration` verdict
+now includes `intervention_plan`: the ranked escalation order plus conditional
+`signal_failure_routing` rules with predicted error types and recovery rates.
+Harnesses can read the full "if it fails, try X first" plan without touching
+headers.
+
+**4. Backend auto-detection.** `BackendProbe` tries the configured upstream,
+then common local endpoints, so `calibrate proxy` with no explicit `--upstream`
+discovers a running backend.
+
+**5. Exact model matching with path stripping.** Profiles now match even when
+backends report the full GGUF path as the model id; harmless path/case/punctuation
+differences are normalized but the underlying identity must still match exactly.
+
+**1. Self-setup wizard.** New `calibrate setup` command auto-detects a local
+OpenAI-compatible backend on common ports (`8080` llama-server, `1234` LM
+Studio, `11434` Ollama, `8000` vLLM), matches the loaded model to a profile,
+writes a `settings.json`, and prints the exact command for Aider, Continue,
+Cline, or the generic proxy start. One run of `setup` plus one run of `proxy`
+gets a harness calibrated and recording.
+
+**2. Rolling-window nightly reanalysis.** `calibrate proxy --reanalyze-at 02:00
+--window-tasks 200` keeps only the most recent 200 unique tasks and re-runs
+the calibration pipeline on that window every night. `--window-hours` adds an
+age cutoff. The profile fingerprint now drifts with the user's actual recent
+task pool instead of growing stale on the whole log.
+
+**3. Intervention plan in every response.** The proxy's `calibration` verdict
+now includes `intervention_plan`: the ranked escalation order from
+`recommended_intervention_order` plus the conditional `signal_failure_routing`
+rules with predicted error types and recovery rates. Harnesses that read the
+response can see the full "if it fails, try X first" plan.
+
+**4. Backend auto-detection.** `BackendProbe` now tries the configured
+upstream, then the common local endpoints, before giving up. `calibrate proxy`
+with no explicit `--upstream` will discover a running backend.
+
+**5. Verdict-level profile matching fix.** Model identity matching now strips
+Windows/Unix path components before comparing, so `llama_cpp.server` and other
+backends that return a full GGUF path as the model id still match their
+profile exactly.
+
+## 2026.09.06 — signal-based failure routing, 224-task HumanEval bank, Qwen3-8B calibration
+
+**1. Signal-based failure routing (pre-test).** New Phase-3 analysis step:
+`signal_failure_routing` in the profile. It splits the run's failures on
+whichever captured signal best separates their error-type distributions
+(median/mean/midpoint thresholds over every candidate — the pass/fail
+calibrated signal gets no preference, since the best splitter is
+model-specific), then reports each cluster's dominant error types and
+per-intervention recovery rates. The output is a pre-test routing rule:
+*"if the signal reads this way, expect these failure modes — try this
+intervention first"* — usable before any test executes. Distinct from the
+existing per-error-type table, which applies only after tests have run.
+Rendered in the text report, the HTML report, and the exported
+AgentAnalysis playbook.
+
+**2. HumanEval-derived task bank.** `_humaneval_convert.py` converts the
+OpenAI HumanEval dataset (MIT-licensed) into the kit's task format, with
+every converted task proven against its canonical solution before use.
+Combined with the built-in bank: 224 tasks (164 HumanEval + 60 built-in).
+Provenance, license, and the contamination caveat are documented in
+`CUSTOM_TASKS.md`.
+
+**3. Qwen3-8B Q5_K_M thinking-mode calibration** — the largest bank run so
+far. 224 probes, 37 failures, 111 intervention runs, 17 recoverable.
+Signal: `think_frac` (fraction of generation spent in reasoning tokens),
+high=good, d=+2.072, permutation p=0.000, held-out balanced accuracy 0.809
+record-level / 0.773 task-level, transfer 0.838 mean across 300 task
+splits (above chance in 100%). Failure routing on `n_tokens` splits
+"didn't engage" failures (syntax/empty output) from "thought but wrong"
+(assertion/logic). A prior non-thinking probe of the same model was
+contaminated by spontaneous-reasoning/truncation artifacts and was
+discarded — see the run notes.
+
+Also: `--max-tokens` flag for thinking models whose effective budget needs
+raising, `__FULL_CHECK__` test handling, and a fix for `max_tokens=None`
+crashing the thinking-mode probe.
+
+## 2026.09.05 — task-level validation, transfer estimate, benchmark audit, v1.0
+
+Three things shipped today after the initial v1.0 push:
+
+**1. Task-level holdout + transfer estimate.** A review question exposed a
+hole in the held-out check: the split was by generation record, not by
+task. A held-out record could come from the same task as a training
+record, so a signal detecting *which task it is* — not wrongness — would
+pass while being useless on a new task.
+
+- **`task_holdout_validation` is now part of every profile** (and every
+  `reanalyze` of an old raw file). Whole tasks are excluded from signal
+  selection and threshold fitting, then scored. The report shows both
+  holdouts side by side and explains which question each answers.
+- **`transfer_estimate`** takes the signal the full run selected and
+  re-scores it on held-out tasks across 300 random task splits — the
+  usable number at this bank size, where the strict selection path is
+  low-power with ~10 failing tasks.
+- Applied to the current runs: qwen's selected signal **transfers** (0.73
+  mean balanced accuracy on unseen tasks, above chance in 92% of draws);
+  granite's task-selected signal scored **below chance** (0.87 train →
+  0.47 test) — the exact failure mode this check exists to catch.
+- The guarantee now has sharper teeth: a "usable signal" claim must be
+  read together with the task-level field, and where task-transfer can't
+  be shown the report says so explicitly.
+
+**2. Benchmark audit (no false failures).** Audited every failure record
+in both 60-task raws for harness-level mislabeling (timeouts, empty
+extractions, import errors, sandbox crashes). Found none — every
+`TRACEBACK` failure was the model's own code crashing. Found 3 assembly
+tests that penalized behavior the spec never stated (filter/missing
+column, validator/output-on-valid, report/output-shape); specs clarified
+so future runs don't get unfair failures. No test was impossible (every
+test passed in at least one generation). The 3 spec clarifications mean
+future runs may show slightly fewer "unfair" failures — the published
+60-task numbers were measured on the pre-clarification specs.
+
+**3. v1.0 tagged and pushed.** `v1.0` is on `LocalLLMLab/calibration-kit`
+(commit 14593ea, verified via `git ls-remote --tags origin`). Polar
+product is live at $59.99 with early-bird code `thanksforyourtesting`;
+checkout link is in the README; GitHub Repository Access benefit
+auto-invites buyers with Read access.
+
+## 2026.09.05 (later) — one pass now captures everything the output distribution can tell you
+
+The signal search's job is to find *this* model's tell, not to test a list
+of expected tells. Until now the scan covered ~30 statistics derived mostly
+from one series: top-20-cropped entropy. The collector now records every
+distribution-level signal the logits can support in the same single
+generation pass — nothing below costs an extra token of GPU time:
+
+- **Full-vocabulary entropy** alongside the top-20 crop — the mass leaking
+  past the crop is itself a candidate.
+- **Commitment curve**: true probability mass of the top-1, top-5 and
+  top-20 tokens (not crop-renormalized).
+- **KL-divergence series**: step-to-step `KL(p_t ‖ p_{t−1})` (belief
+  revision), `KL(p_t ‖ uniform)`, and `KL(p_t ‖ running centroid)`
+  (excursions from the generation's own mean).
+- **Sampled-token surprisal and rank** — which token was actually chosen
+  and how unexpected it was, computed in-processor from the previous
+  step's stored logits (the response `logprobs` field would have required
+  `logits_all=True` at model load; this way costs nothing).
+- **Structural-token entropy** — uncertainty leaking into punctuation and
+  formatting, summarized separately.
+- **Thinking-phase split (EAT).** When a thinking-close marker token is
+  emitted, every series is also summarized over the thinking region and
+  the answer region separately — pooling the two phases averages away the
+  structure a signature may live in. Marker detection is id-based and only
+  armed when the tag is a single special token, so a tokenizer that splits
+  the tag cannot set a false boundary.
+
+Every new field is automatically a tested, Benjamini-Hochberg-corrected
+candidate — the scan now covers **~170 statistics** instead of ~30. A wider
+search means a higher corrected bar for each candidate, which is the honest
+direction: the report language reflects that a `none` after a wide scan has
+earned more confidence, not less. Downsampled (32-point) copies of every
+per-token series are stored in the raw run file, so a statistic invented
+later is a `reanalyze` away — zero GPU.
+
+Also in this change:
+
+- **Custom task files.** `--tasks my_tasks.json` on `calibrate.py run` and
+  `estimate`, plus `calibrate.py validate-tasks` — every custom task's
+  reference implementation is proven against its own tests in the sandbox
+  before any GPU time is spent, and a file with a wrong expected value is
+  refused outright. `--tasks-mode extend` mixes custom tasks with the
+  bank. The task file's content hash goes into the profile and the
+  checkpoint signature. Schema and rules: `CUSTOM_TASKS.md`.
+- **`federation.py` contains no network code at all now.** The
+  `CALIBRATION_KIT_WEBHOOK_URL` opt-in POST was removed entirely — under
+  the Polar storefront there is no endpoint, and "no network code" is
+  easier for a buyer to verify than "opt-in network code."
+- **The Phase-3 recovery-rate bug is fixed.** It summed per-strategy
+  recoveries over total failures, counting one failure once per strategy
+  that fixed it — 190.9% on the qwen profile. It now unions the recovered
+  failure keys; the same profile correctly reports 90.9%.
+- **Backend limits are documented, not implied.** Techniques needing
+  intermediate-layer hidden states (logit lens, linear probes) are
+  unavailable through llama.cpp/GGUF and are explicitly not claimed.
+- `SECURITY.md` is new; `LICENSE.md` no longer describes a phone-home
+  sequence or webhook that do not exist.
+- `PIPELINE_VERSION` bumped to 2026.09.05 — old checkpoints will not mix
+  with runs on the new capture.
+
+## 2026.09.05 — the task bank goes from 18 to 60, and every answer in it is verified
+
+The task count was the ceiling on every statistic the kit produces. At
+temperature 0 a model is deterministic, so one task yields exactly one
+independent observation and `--repeats` only makes byte-identical copies of
+it — which is what made the granite run pseudo-replicated. 18 tasks at a
+~20% failure rate is about 4 failures, below the 8-per-outcome floor the
+rule fitter needs.
+
+- **42 new single-function tasks**, in a new `_task_bank.py`. The bank is now
+  60 tasks: 46 single-function and 14 multi-file wiring. At ~20% that is
+  12–16 failures per run, enough for the cross-validated fitting the report
+  already does honestly but had too little data to do well.
+- **Every expected value is verified.** Each task ships a reference
+  implementation, and `python _task_bank.py` runs every reference against
+  its own tests. A wrong expected value would be scored as a model failure
+  and would corrupt every downstream statistic invisibly; this is what rules
+  that out. Writing the bank caught one such error before it shipped.
+- **A pre-run warning** when `temp=0` and `--repeats > 1`, so the wasted GPU
+  time is flagged before it is spent rather than diagnosed afterwards. Now
+  that a run is 60 tasks instead of 18, `--repeats 2` at temp 0 costs hours
+  and buys nothing.
+- Adding tasks changes the checkpoint signature, so old checkpoints will not
+  resume into the new bank. That is deliberate — two banks must never be
+  mixed inside one run.
+- **`METHODOLOGY.md` no longer advertises task suites that do not exist.**
+  It listed a "Core 12-task", a "Hard 10-task" and a "SWE-bench Lite (6)"
+  suite with astropy and django instances. None of them are in the code, and
+  there is no suite selection: every run uses the whole bank. The section now
+  describes what actually runs, and why the count is the number that matters.
+
+**Existing results are not comparable to new ones.** Every published profile
+was measured on the 18-task bank. A run on the 60-task bank is a different
+measurement, not a longer version of the same one.
+
+## 2026.09.05 — the storefront no longer needs a server, and the report says what a rule costs
+
+**Storefront.** The kit is sold through Polar at **$59.99** one time
+(launched at $29; price updated at release, early-bird discount on the
+store page). Polar is
+the merchant of record and its GitHub Repository Access benefit issues the
+collaborator invite at checkout, so the purchase→access path has no code in
+it at all. This retires three things that were never finished: the AgentMart
+integration, `register.py`, and the undeployed Cloudflare Worker. Lemon
+Squeezy was the intended replacement and was dropped — it has no GitHub
+integration, so the invite would still have required that Worker, and its own
+team has said publicly they are steering users toward Stripe Managed
+Payments.
+
+- `register.py` is **deleted**. There is no registration step; accepting the
+  GitHub invite is the whole of it.
+- `federation.py` no longer validates a license key and no longer POSTs
+  anywhere. It writes the sanitized contribution to
+  `contribution_track_A.json` / `contribution_track_B.json` and tells you to
+  open a pull request or an issue with it. (The short-lived
+  `CALIBRATION_KIT_WEBHOOK_URL` opt-in was later removed entirely — the
+  file now contains no network code at all.)
+- The license's "our backend rejects payloads without a valid key" clause is
+  gone, because there is no backend to describe.
+- `SUPPORT.md` and `REFUND_POLICY.md` are new: response window, what support
+  covers, and the guarantee.
+
+**The guarantee.** A completed run yields a usable signal, a working repair
+order, or an explicit `none` backed by a power analysis — or the purchase is
+refunded. `none` counts as a delivered result, and `REFUND_POLICY.md` says so
+in plain terms before anyone buys. Promising "a rule or it's free" would have
+contradicted the kit's own central finding, that most models tested do not
+have one.
+
+## 2026.09.05 — a hung generation can no longer stall an unattended sweep
+
+`--gen-timeout SECONDS` sets a wall-clock budget for a single generation.
+The budget is enforced from inside the logits processor, which llama.cpp
+calls once per token, so an over-budget generation is aborted mid-stream
+rather than after it finishes. An aborted generation is scored as a failure
+and the sweep continues.
+
+- Available on `calibrate.py run`, `calibrate.py adaptive`, and the
+  underlying pipelines; also settable with `CALKIT_GEN_TIMEOUT`.
+- Off by default. Unset means the previous behaviour exactly.
+
+## 2026.09.05 — the HTML report now shows where to cut the signal
+
+`recommend_rules` had been wired into the text report only, so the HTML
+report — the one a buyer actually looks at — never showed the operating
+points. It does now, in a new section between the rule and the evidence:
+
+- **Catch wrong**, **trust right**, and **both**, each with its
+  cross-validated numbers and the folds that agreed on the signal.
+- The token economics per 1000 generations, and — new — an explicit note
+  when *no* operating point pays for itself in tokens. On the qwen run it
+  does not, because the winning signal is only readable once a generation is
+  complete; the report now says that instead of leaving a reader to infer it
+  from a negative number.
+- A warning in the signal-combination section when no signal in the shipped
+  combination was picked in more than half the folds, pointing the reader at
+  the single-signal operating points instead. The recall figure there is
+  real; *which* signals produce it is not stable, and the report now
+  distinguishes those two claims.
+
+
 ## 2026.09.04 — runs were silently deterministic; re-running was not a second sample
 `load_model()` never passed a seed, so llama.cpp used a fixed default. Repeats
 *within* a run vary normally, but **re-running the same command replayed the

@@ -2,7 +2,15 @@
 
 This document explains what the calibration kit does, what the knobs are,
 and how the search/filter/calibrate process works. It's the building-blocks
-reference -- read this to understand what you're tuning and why.
+reference — read this to understand what you're tuning and why.
+
+There are two ways to use the kit:
+
+1. **Runtime proxy** (fastest path): `calibrate setup` + `calibrate proxy`.
+   The proxy scores live generations and re-learns from recent work on a
+   nightly schedule.
+2. **Full calibration** (strongest profile): `calibrate run` sweeps a task
+   bank, interventions, and signals to build a profile from scratch.
 
 ---
 
@@ -183,13 +191,44 @@ coverage matrix: which interventions fix which failures.
 
 From the probe + intervention data, compute:
 
-- **Entropy signal scan, corrected for multiple comparisons.** Every
-  numeric entropy statistic (head_entropy, max_entropy, mean_entropy,
-  tail_entropy, n_tokens, n_semantic, spike_token_idx, spike_quartile,
-  spike_relative_pos, plateau, plateau_start_quartile) is tested against
-  the same pass/fail data. See "Statistical method" below — this step is
-  where the kit is most likely to fool itself, and the correction is not
-  optional.
+- **Signal scan, corrected for multiple comparisons.** Every numeric
+  statistic the generation pass captured — roughly 170 of them across the
+  series below — is tested against the same pass/fail data. See
+  "Statistical method" below — this step is where the kit is most likely
+  to fool itself, and the correction is not optional.
+
+**What one generation pass captures.** A logits processor sees every
+token's full logit vector as it is generated, so all of these come from a
+single pass at zero extra GPU cost:
+
+- *top-20-cropped entropy* (isolates true competition between near-ties)
+- *full-vocabulary entropy* (tail mass outside the crop is itself a signal)
+- *top-1 probability and top1−top2 margin* (commitment)
+- *commitment curve*: true probability mass of the top-1 / top-5 / top-20
+  tokens, and the tail mass `1 − mass20`
+- *KL divergence series*: step-to-step `KL(p_t ‖ p_{t−1})` (belief
+  revision), `KL(p_t ‖ uniform)` (normalised competition), and
+  `KL(p_t ‖ running centroid)` (excursions from the generation's own mean)
+- *sampled-token surprisal and rank*: which token was actually chosen and
+  how unexpected it was — taken from the response's `logprobs`, since the
+  processor sees the distribution *before* sampling
+- *structural-token entropy*: uncertainty leaking into punctuation and
+  formatting, kept separate from semantic tokens
+- *trajectory shape* over all of the above: windowed means, slopes,
+  quartiles, spike counts and locations, oscillation, path ratios
+
+Each per-token series is also stored in the raw run file as a 32-point
+downsample, so a statistic invented later can be tested by `reanalyze`
+with no GPU time. The scan assumes nothing about direction: a statistic
+where *high* means *right* on one model and *high* means *wrong* on
+another is a per-model signature, and both directions are tested for.
+
+**What this backend cannot capture.** Everything above is a property of
+the output logit distribution. Techniques that read intermediate-layer
+hidden states — logit lens, activation probes, linear probes for an
+internal "doubt" direction — are not available through llama.cpp/GGUF and
+are not claimed. They would require a transformers/vLLM capture path and
+are a possible future extension, not a v1 feature.
 - **A direction is only reported if it survives testing.** Separation
   alone is not evidence.
 - **Coverage matrix:** which interventions recovered which failures,
@@ -198,6 +237,19 @@ From the probe + intervention data, compute:
   most failures, in order. This becomes the recommended intervention order.
 - **Per-error-type effectiveness:** which intervention works best for each
   error type (syntax, name_error, logic, etc.).
+- **Signal-based failure routing (pre-test):** the per-error-type table
+  tells you what to try *once the tests have told you* what kind of failure
+  you have. This step goes one level earlier: it splits the failures on
+  whichever captured signal best separates their error-type distributions
+  (median/mean/midpoint thresholds over every candidate statistic — the
+  pass/fail calibrated signal gets no preference, because the best splitter
+  is model-specific), then reports each cluster's dominant error types and
+  per-intervention recovery rates. The output is a routing rule of the form
+  *"if signal X is below T, expect failure modes A/B — try intervention Y
+  first,"* usable before a single test executes. Small clusters (<5
+  failures) are flagged provisional in the report; the rule is a
+  prioritization hint, not a guarantee, and it sits alongside the
+  per-error-type table rather than replacing it.
 - **Architect spike vs coder quality:** does the architect's entropy spike
   location predict whether the coder will recover?
 
@@ -230,13 +282,40 @@ model's documented direction flipped sign on a clean re-run.
    non-signal is a cut point fitted to noise. The kit also no longer falls
    back to a hardcoded default threshold on insufficient data — that
    handed out an invented number that read as measured.
-5. **Multiple-comparison correction.** The scan tests ~11 statistics
+5. **Multiple-comparison correction.** The scan tests ~170 statistics
    against the same outcome. Keeping whichever clears p<0.05 would find a
-   "signal" in pure noise about 11 x 5% of the time. Benjamini-Hochberg FDR
+   "signal" in pure noise several times per run. Benjamini-Hochberg FDR
    is applied across the whole scan, and a signal is called usable only if
    its adjusted p clears alpha *and* |Cohen's d| >= 0.2. Statistics that
    clear p<0.05 alone but not after correction are listed separately as
    candidates for a pre-registered test — never as findings.
+
+   The trade-off is real: looking at more candidate patterns raises the
+   bar each one must clear. That is the correct direction — a tool whose
+   selling point is "we find the pattern your model responds to" must pay
+   for every place it looked — but it means a `none` verdict after a wide
+   scan has earned more confidence than one after a narrow scan, not less.
+
+   **Confirming a candidate on new data.** Set
+   `CALIBRATION_KIT_PREREGISTER=signal_a,signal_b` before a run (or
+   `reanalyze`) to restrict the scan to exactly those signals. A
+   restricted scan is a confirmation, not a second search — it is how a
+   candidate found in run 1 gets honestly re-tested on run 2.
+
+   **Signal classes.** Every candidate is one of three kinds: *entropy-based*
+   (computed from the logit distribution — the actual wrongness evidence),
+   *structural/behavioral* (`n_tokens`, `n_semantic`, `think_frac`,
+   `think_boundary` — how long or how "thought-through" the output was), and
+   *composite* (a product or ratio of a structural signal with an entropy
+   feature, e.g. `think_frac_x_kl_uniform_mean`). A structural signal can
+   separate pass from fail for the wrong reason: a generation cut off by the
+   token budget scores high on think_frac *because* it was truncated, not
+   because the model was uncertain. Structural signals therefore can never be
+   shipped as the sole gate — the scan reports the strongest one separately
+   as `structural_best` for transparency — while composites remain eligible
+   (they carry real entropy content), and structural signals stay available
+   to `signal_failure_routing`, where splitting failure *modes* is a
+   different job than gating on correctness.
 6. **Statistical power is reported.** "This model has no entropy signal"
    and "this run was too small to see one" are different answers. Each run
    reports the observed effect size, the smallest effect that sample could
@@ -253,11 +332,36 @@ and typically 5-11 failures — enough to detect only effects of d >= 1.0.
 An entropy claim should not be published from a default-repeats run. Raise
 `--repeats` until the report says the run was adequately powered.
 
-**Honest current state.** `max_entropy` does not predict correctness on any
-of the three models calibrated so far. A trajectory-*shape* statistic does,
-on one of them (qwen3-4b-instruct: adjusted p = 0.009, held-out balanced
-accuracy 0.618), and not on the other two. Those are four separate per-model
-findings, not one finding and two failures.
+**Honest current state (60-task bank, 2026-09-05).** On the current bank,
+`max_entropy` high=bad survives correction for qwen3-4b-instruct at
+record level (d = −0.94, adjusted p = 0.008) and nothing survives for
+granite-4.1-3b. The earlier 18-task early-window finding did not
+replicate across task sets — see `research/OUTCOME_005`.
+
+**Two holdouts, two questions — reliability and validity.** The
+record-level held-out split is a *reliability* check: does this signal
+separate *new generations* of tasks the model has already seen? A held-out
+record can come from the same task as a training record, so a signal that
+detects task identity (not wrongness) passes while being useless on a new
+task — it repeats, but it doesn't generalize. The profile therefore also
+runs `task_holdout_validation`, the *validity* check: whole tasks are
+excluded from selection and fitting, then scored — plus a
+`transfer_estimate` that takes the signal the full run selected and
+re-scores it on held-out tasks across 300 random task splits. On the
+current runs: qwen's selected signal **does** transfer (0.73 mean
+balanced accuracy on unseen tasks, above chance in 92% of draws), while
+granite's task-selected signal went below chance (0.87 train → 0.47
+test) — the failure mode this check exists to catch. With ~10 failing
+tasks the selection path is low-power: a pass is meaningful, a fail means
+"not proven", not "proven false"; the transfer estimate is the usable
+number at this scale.
+
+The filter for both checks: *what observable signature would this claim's
+failure leave, and did you agree to look for it before you had the result?*
+If the failure leaves no trace you pre-committed to inspect, you measured
+agreement and called it truth. The permutation test, BH correction, and
+both holdouts are pre-committed checks — they were decided before the
+result was known, not selected after.
 
 **What the disagreement means.** Pool those three models' records together
 and the per-model effects cancel — `spike_relative_pos` runs +0.196, +0.306
@@ -283,9 +387,9 @@ The architect is itself a full calibration target. When you provide an
 architect GGUF via `--architect`, the same entropy trajectory capture
 runs on the architect's generations:
 
-- **Architect entropy signals:** the same 9 signals (head_entropy,
-  plateau_start, spike_position, etc.) are computed on the architect's
-  trace. These can predict whether the architect's output (the prompt or
+- **Architect entropy signals:** the same full set of series (entropy,
+  margin, commitment mass, KL, surprisal — plateau, spike position, etc.)
+  is computed on the architect's trace. These can predict whether the architect's output (the prompt or
   trace it hands the coder) will be useful -- before the coder even runs.
 - **Architect plateau and first-spike trajectory:** if the architect's
   entropy plateaus early, it may be producing a generic, low-information
@@ -555,19 +659,82 @@ playbook includes a caveat when calibrated on fewer than 10 failures:
 
 ---
 
-## Task suites
+## The task bank
 
-The kit includes several task suites. Use the one closest to your
-application:
+There is one task bank and every run uses all of it. There is no suite to
+choose: the whole point of the bank is sample size, and selecting a subset
+would only shrink it.
 
-| Suite | Tasks | What it tests |
+| Kind | Count | What it tests |
 |---|---|---|
-| Core 12-task | math_eval, text_stats, csv_counter, json_flatten, config_parser, stack_class, string_transform, prime_sieve, matrix_ops, date_utils, compress_string, binary_search | Single-function algorithmic coding |
-| Hard 10-task | text_stats, compress_string, rle_decode, balanced_delimiters, merge_intervals, normalize_path, missing_ranges, stable_unique, version_compare, deep_get | Harder single-function tasks (where failures are more likely) |
-| Multi-file wiring (14) | filter, report, cache, validator, pipeline, merger, counter, scheduler, converter, indexer, api_client, fix_offbyone, add_errorhandling, refactor_rename | Wiring modules together + SWE-lite bug fixes |
-| SWE-bench Lite (6) | astropy, django (4 instances) | Real-world bug fixes from open-source projects |
+| Single-function | 46 | Algorithmic coding graded by exact-value tests — string and list manipulation, parsing, matrices, graphs, dynamic programming, formatting |
+| Multi-file wiring | 14 | Wiring modules together, plus SWE-lite bug fixes: `filter`, `report`, `cache`, `validator`, `pipeline`, `merger`, `counter`, `scheduler`, `converter`, `indexer`, `api_client`, `fix_offbyone`, `add_errorhandling`, `refactor_rename` |
+| **Total** | **60** | |
 
-The multi-file and SWE-bench suites are harder and produce more failures
--- which means more calibration data. If your model aces the core 12-task
-suite, switch to the hard or multi-file suite to get failures to calibrate
-on.
+The single-function tasks live in `_task_bank.py`; the original four are in
+`_arch_skel_hard.py` and the wiring tasks in `_multifile_assembly.py`.
+
+### Why the count is the number that matters
+
+At temperature 0 a model is deterministic. Every repeat of a task returns
+the identical generation, so `--repeats` produces copies, not samples, and
+the analysis deduplicates them before computing anything. The number of
+independent observations a run can ever have is therefore the number of
+tasks.
+
+This is not a detail. At 18 tasks and a ~20% failure rate a run sees about
+4 failures — below the 8-per-outcome floor the rule fitter needs, and far
+below what a signal test can resolve. The bank is sized so that a run has
+enough failures for its own statistics to mean something:
+
+| Tasks | Failures at ~20% | What that supports |
+|---|---|---|
+| 18 | ~4 | Nothing. Below the fitter's floor. |
+| 60 | ~12–16 | Cross-validated rule fitting, with the folds honest |
+| 110 | ~30 | Comfortable margin; stable signal selection across folds |
+
+If your model has a much lower failure rate than 20%, the same arithmetic
+applies to it and the run will say so: the report's power section gives the
+observed effect, the smallest effect the run could have detected, and what
+it would take to settle the question.
+
+### Ground truth is verified, not assumed
+
+Every single-function task in `_task_bank.py` ships with a reference
+implementation, and `python _task_bank.py` runs each reference against that
+task's own tests. A task whose expected value is wrong would be recorded as
+a model failure and would corrupt every statistic derived from it, silently.
+The validator is what rules that out; run it after editing or adding a task.
+
+---
+
+## Runtime proxy and continuous re-calibration
+
+The same signals, thresholds, and intervention ordering can be used on live
+generations through the OpenAI-compatible proxy (`calibrate proxy`).
+
+- **Setup:** `calibrate setup --profiles-dir <path>` auto-detects a local
+  backend, matches a profile, and writes a `settings.json`.
+- **Recording:** the proxy injects `logprobs` into every request and appends
+  the entropy trajectory plus verdict to a JSONL log.
+- **Live verdicts:** each response carries `X-Calibration-Verdict` and the
+  `calibration` payload, which now includes `intervention_plan` — the ranked
+  escalation order plus conditional signal-failure routing rules.
+- **Nightly re-learn:** `calibrate proxy --reanalyze-at 02:00 --window-tasks
+  200` re-runs the calibration pipeline on the last 200 unique tasks every
+  night, promoting a new profile only if it is no worse on held-out data. The
+  fingerprint drifts with the actual task pool.
+
+### Adding your own tasks
+
+Append a dict to `FUNCTION_TASKS` in `_task_bank.py` with `id`, `filename`,
+`func_name`, `desc`, `tests`, and `reference`, then run `python
+_task_bank.py` until it passes. Two rules matter more than the rest:
+
+- **The `desc` must fully determine the behaviour every test checks.** If a
+  test probes an edge case the description does not answer, the resulting
+  failure measures your prompt, not your model, and it becomes noise in
+  every statistic.
+- **Adding tasks invalidates existing checkpoints**, by design — the task
+  set is part of the checkpoint signature, so a resumed run can never mix
+  two different banks.

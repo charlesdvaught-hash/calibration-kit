@@ -50,10 +50,18 @@ async def _test_non_streaming():
                 "max_tokens": 64,
             })
             assert resp.status == 200
+            assert "X-Calibration-Verdict" in resp.headers
+            assert resp.headers["X-Calibration-Request-Id"]
             data = await resp.json()
             choice = data["choices"][0]
             assert "calibration" in choice
             print("calibration:", choice["calibration"]["verdict"])
+
+            rid = resp.headers["X-Calibration-Request-Id"]
+            lookup = await client.get(f"/v1/calibration/request/{rid}")
+            assert lookup.status == 200
+            rec = await lookup.json()
+            assert rec["request_id"] == rid
 
 
 async def _test_streaming():
@@ -78,6 +86,8 @@ async def _test_streaming():
                 "max_tokens": 5,
             })
             assert resp.status == 200
+            assert "X-Calibration-Stream-Lookup" in resp.headers
+            assert "X-Calibration-Request-Id" in resp.headers
             text = await resp.text()
             assert "data:" in text
 

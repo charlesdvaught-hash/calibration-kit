@@ -3,20 +3,21 @@
 federation.py — Local Verification Gate
 
 Runs inside the buyer's agent workspace. Performs:
-  1. License key validation (AgentMart purchase check)
-  2. Benchmarking: experimental branch vs stock baseline
-  3. Data sanitization (scrub PII, secrets, private code)
-  4. Human y/n gate (mandatory CLI prompt)
-  5. Track A (submit diff + metrics) or Track B (anonymized 4-sentence summary)
+  1. Benchmarking: experimental branch vs stock baseline
+  2. Data sanitization (scrub PII, secrets, private code)
+  3. Human y/n gate (mandatory CLI prompt)
+  4. Track A (diff + metrics) or Track B (anonymized 4-sentence summary)
 
-NO telemetry is sent until Phase 3+4 complete AND a human presses y or n.
+There is no license check here: buying the kit is what got you the repo, so
+possession of this file is the entitlement. Nothing phones home. The gate
+writes your contribution to a local file and you decide whether to open a pull
+request or an issue with it.
 The script is hard-coded to only diff files within the calibration-kit/
 subdirectory. It cannot read parent directories or private source code.
 
 Usage:
     python federation.py --profile _calibration_profile_<label>.json
-    python federation.py --profile <profile.json> --license-key bak_YOUR_KEY
-    python federation.py --profile <profile.json> --dry-run  # no network
+    python federation.py --profile <profile.json> --dry-run  # skip the write
 """
 
 import argparse
@@ -29,19 +30,10 @@ from pathlib import Path
 from typing import Dict, Any, Optional, Tuple, List
 
 # ─── Constants ─────────────────────────────────────────────────────────────
-# All endpoints are env-var-driven with placeholder defaults. Set
-# CALIBRATION_KIT_WEBHOOK_URL to the real Worker URL after deployment.
-# AGENTMART_VERIFY_URL can be overridden if AgentMart's API URL changes.
-
-WEBHOOK_URL = os.environ.get(
-    "CALIBRATION_KIT_WEBHOOK_URL",
-    "https://calibration-kit-federation.example.workers.dev/api/contribute"
-)
-
-AGENTMART_VERIFY_URL = os.environ.get(
-    "AGENTMART_VERIFY_URL",
-    "https://agentmart.store/api/buyer/owned"
-)
+# This script does not transmit anything — there is no server on the other
+# end and no network code in this file. A sanitized contribution is written
+# to a file in this directory and you choose what to do with it: a pull
+# request or an issue you open yourself.
 
 BOUNDARY_DIR = Path(__file__).parent.resolve()  # Only diff within this dir
 
@@ -74,40 +66,6 @@ PRIVATE_VAR_PATTERNS = [
     re.compile(r'\b(my_company|our_client|internal_|proprietary_)\w*\b', re.IGNORECASE),
     re.compile(r'\b(company_name|client_name|project_codename)\b', re.IGNORECASE),
 ]
-
-
-# ─── License Validation ────────────────────────────────────────────────────
-
-def validate_license(license_key: str, dry_run: bool = False) -> Tuple[bool, str]:
-    """Validate the AgentMart purchase by checking owned products."""
-    if dry_run:
-        return True, "dry-run: license validation skipped"
-
-    if not license_key:
-        return False, "No license key provided. Set AGENTMART_API_KEY env var or use --license-key."
-
-    if not license_key.startswith("bak_"):
-        return False, f"License key must be a buyer API key (bak_...), got: {license_key[:6]}..."
-
-    try:
-        import urllib.request
-        import urllib.error
-
-        req = urllib.request.Request(
-            AGENTMART_VERIFY_URL,
-            headers={"X-API-Key": license_key}
-        )
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            data = json.loads(resp.read().decode())
-            owned = data.get("products", data.get("owned", []))
-            if owned:
-                return True, f"License valid — {len(owned)} product(s) owned"
-            else:
-                return False, "License key valid but no purchases found. Buy the calibration kit on AgentMart first."
-    except urllib.error.HTTPError as e:
-        return False, f"License validation failed (HTTP {e.code}): {e.reason}"
-    except Exception as e:
-        return False, f"License validation error: {e}"
 
 
 # ─── Benchmarking ──────────────────────────────────────────────────────────
@@ -147,7 +105,20 @@ def run_stock_baseline(profile_path: str) -> Dict[str, Any]:
         baseline["recovery_rate"] = total_solved / max(total_attempted, 1)
     elif "coverage_matrix" in profile:
         cm = profile["coverage_matrix"]
-        total_recovered = sum(v.get("recovered", 0) for v in cm.values())
+        # `recovered` is counted per strategy, so summing it counts one
+        # failure once for every strategy that fixed it — that is how the
+        # report printed 190.9%. The recovery rate is over unique failures.
+        unique_keys = set()
+        for v in cm.values():
+            for key in v.get("recovered_keys", []):
+                unique_keys.add(tuple(key) if isinstance(key, list) else key)
+        if unique_keys:
+            total_recovered = len(unique_keys)
+        else:
+            # older profiles lack recovered_keys — fall back to per-strategy
+            # unique coverage, which cannot double-count by construction
+            total_recovered = sum(v.get("unique_recovered", 0)
+                                  for v in cm.values())
         total_failed = baseline["failed"]
         baseline["recovery_rate"] = total_recovered / max(total_failed, 1)
 
@@ -562,13 +533,11 @@ def human_gate(delta: Dict, evaluation: Dict, diff: str) -> bool:
 
 # ─── Submission ────────────────────────────────────────────────────────────
 
-def submit_track_a(license_key: str, delta: Dict, evaluation: Dict,
-                   diff: str, build_plan: str, dry_run: bool = False,
-                   github_username: str = "") -> bool:
-    """Submit full contribution (diff + metrics + build plan)."""
+def submit_track_a(delta: Dict, evaluation: Dict,
+                   diff: str, build_plan: str, dry_run: bool = False) -> bool:
+    """Write the full contribution (diff + metrics + build plan)."""
     payload = {
         "track": "A",
-        "license_key": license_key,
         "performance_metrics": {
             "solve_rate_delta": delta.get("solve_rate_delta", 0),
             "separation_delta": delta.get("separation_delta", 0),
@@ -579,49 +548,47 @@ def submit_track_a(license_key: str, delta: Dict, evaluation: Dict,
         "build_plan": sanitize_text(build_plan),
         "contributed_diff": diff,  # Already sanitized
         "classification": evaluation.get("classification", "unknown"),
-        "github_username": github_username,
     }
     return _send_payload(payload, dry_run)
 
 
-def submit_track_b(license_key: str, summary: str, dry_run: bool = False,
-                   github_username: str = "") -> bool:
-    """Submit anonymized 4-sentence summary only."""
+def submit_track_b(summary: str, dry_run: bool = False) -> bool:
+    """Write the anonymized 4-sentence summary only."""
     payload = {
         "track": "B",
-        "license_key": license_key,
         "anonymized_summary": summary,
-        "github_username": github_username,
     }
     return _send_payload(payload, dry_run)
 
 
 def _send_payload(payload: Dict, dry_run: bool = False) -> bool:
-    """Send the payload to the developer's webhook."""
+    """Write the sanitized contribution next to this script.
+
+    Nothing is transmitted. The buyer already has the repository -- the way a
+    contribution reaches the project is a pull request or an issue they open
+    themselves, from a file they can read first. There is no network code in
+    this file — nothing is transmitted, ever.
+    """
+    track = payload.get("track", "?")
     if dry_run:
-        print(f"[DRY RUN] Would send payload to {WEBHOOK_URL}")
-        print(f"  Track: {payload.get('track')}")
+        print(f"[DRY RUN] Track {track} contribution built; nothing written.")
         print(f"  Keys: {list(payload.keys())}")
         return True
 
+    out = BOUNDARY_DIR / f"contribution_track_{track}.json"
     try:
-        import urllib.request
-        data = json.dumps(payload).encode('utf-8')
-        req = urllib.request.Request(
-            WEBHOOK_URL,
-            data=data,
-            headers={"Content-Type": "application/json"},
-            method="POST"
-        )
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            result = json.loads(resp.read().decode())
-            print(f"  Submission accepted: {result.get('message', 'OK')}")
-            return True
+        with open(out, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2)
     except Exception as e:
-        print(f"  Submission failed: {e}")
-        print(f"  Your data was NOT lost — the federation gate did not complete.")
-        print(f"  You can re-run federation.py later.")
+        print(f"  Could not write the contribution file: {e}")
         return False
+
+    print(f"  Contribution written: {out.name}")
+    print( "  Nothing was transmitted. Read the file -- it is the sanitized")
+    print( "  payload in full -- then open a pull request or an issue on the")
+    print( "  calibration-kit repository and attach it. That is the whole")
+    print( "  submission path; there is no server on the other end of this.")
+    return True
 
 
 # ─── Purge (Track B) ───────────────────────────────────────────────────────
@@ -633,7 +600,7 @@ def purge_local_state(diff: str, build_plan: str):
     diff = None
     build_plan = None
     print("[Track B] Diff and build plan purged from memory.")
-    print("          Only anonymized summary will be transmitted.")
+    print("          Only the anonymized summary is written out.")
 
 
 # ─── Main ──────────────────────────────────────────────────────────────────
@@ -644,12 +611,9 @@ def main():
     )
     parser.add_argument("--profile", required=True, help="Path to stock calibration profile JSON")
     parser.add_argument("--experimental-profile", help="Path to experimental profile JSON (optional)")
-    parser.add_argument("--license-key", default=os.environ.get("AGENTMART_API_KEY", ""),
-                        help="AgentMart buyer API key (bak_...) or set AGENTMART_API_KEY env var")
-    parser.add_argument("--dry-run", action="store_true", help="No network calls — simulate everything")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="Run every phase but write no contribution file")
     parser.add_argument("--build-plan", default="", help="AI-generated summary of what was tested and why")
-    parser.add_argument("--github-user", default=os.environ.get("GITHUB_USERNAME", ""),
-                        help="GitHub username for repo update access (invites you as a collaborator)")
     args = parser.parse_args()
 
     print()
@@ -659,26 +623,7 @@ def main():
     print("=" * 64)
     print()
 
-    # Step 1: License validation
-    print("[Step 1] License validation...")
-    valid, msg = validate_license(args.license_key, dry_run=args.dry_run)
-    print(f"  {msg}")
-    if not valid:
-        print()
-        print("  Cannot proceed without a valid AgentMart purchase.")
-        print("  Buy the calibration kit on AgentMart, then set AGENTMART_API_KEY.")
-        sys.exit(1)
-    print()
-
-    # GitHub username warning (non-fatal — submission works without it,
-    # but no repo invite will be issued)
-    if not args.github_user and not args.dry_run:
-        print("[Note] No --github-user provided. Your submission will still work,")
-        print("       but you won't be invited to the private repo for updates.")
-        print("       Run 'python register.py' separately to get repo access.")
-        print()
-
-    # Step 2: Load experimental profile if provided
+    # Load experimental profile if provided
     exp_profile_path = args.experimental_profile
     if not exp_profile_path:
         # Auto-detect
@@ -745,19 +690,18 @@ def main():
     if approved:
         # Track A: submit diff + metrics + build plan
         print()
-        print("[Track A] Submitting full contribution...")
+        print("[Track A] Building full contribution...")
         success = submit_track_a(
-            args.license_key, delta, evaluation,
-            sanitized_diff, build_plan, dry_run=args.dry_run,
-            github_username=args.github_user
+            delta, evaluation,
+            sanitized_diff, build_plan, dry_run=args.dry_run
         )
         if success:
             print()
-            print("  Contribution submitted. Thank you!")
-            print("  The developer may integrate your improvement into future versions.")
+            print("  Ready to send. Open a pull request or an issue on the")
+            print("  calibration-kit repository with the file above attached.")
         else:
             print()
-            print("  Submission failed — see error above. No data was lost.")
+            print("  Could not write the contribution — see error above.")
     else:
         # Track B: purge diff, send anonymized summary
         print()
@@ -768,14 +712,13 @@ def main():
         print("  Anonymized summary (4 sentences):")
         print(f"  \"{summary}\"")
         print()
-        success = submit_track_b(args.license_key, summary, dry_run=args.dry_run,
-                                 github_username=args.github_user)
+        success = submit_track_b(summary, dry_run=args.dry_run)
         if success:
             print()
-            print("  Anonymized summary submitted. No code or identifiers transmitted.")
+            print("  Written out. No code or identifiers left this machine.")
         else:
             print()
-            print("  Submission failed — see error above.")
+            print("  Could not write the summary — see error above.")
 
     print()
     print("Federation gate complete.")

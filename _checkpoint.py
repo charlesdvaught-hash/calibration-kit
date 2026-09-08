@@ -38,7 +38,7 @@ import time
 # Bump when a change alters what a run *means* (task bank, scoring,
 # sandbox semantics, entropy computation). Old checkpoints are then
 # refused rather than mixed with new results.
-PIPELINE_VERSION = "2026.09.04"
+PIPELINE_VERSION = "2026.09.05"
 
 
 def make_signature(label, preset, n_repeats, task_ids, thinking=False,

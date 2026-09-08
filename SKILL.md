@@ -2,13 +2,12 @@
 name: local-model-calibration-kit
 version: 1.0.0
 category: developer-tools
-price_usdc: 4.99
-payment_protocols: [x402, balance, crypto]
+price_usd: 59.99
+storefront: polar
 runtime: local-python
 requires_gpu: false
 requires_api_keys: false
-sends_telemetry: gated
-telemetry_requires_human_approval: true
+sends_telemetry: false
 tags: [calibration, local-models, gguf, entropy, optimization, agent-tools, llm]
 ---
 
@@ -16,21 +15,39 @@ tags: [calibration, local-models, gguf, entropy, optimization, agent-tools, llm]
 
 ## What this is
 
-A calibration system that discovers **model-specific** strategies for your local
-GGUF models: when to trust an answer, when to retry, which repair strategy works
-for which error type, and how to stop wasting compute on answers that are likely
-wrong. It runs entirely on your hardware — no API calls, no cloud, no telemetry
-unless you explicitly approve it.
+A runtime calibration layer for local coding models. Install it, run
+`calibrate setup`, start `calibrate proxy`, and point your existing coding
+harness at one URL. It records every generation, scores it with a
+model-specific entropy signal, and re-learns from your recent work every night.
 
-You point it at a local GGUF model (and optionally a second architect/planner
-GGUF). It runs calibration tasks, captures entropy trajectories during
-generation, sweeps recovery interventions, and exports the findings as an
-`AgentAnalysis.md` file your coding agent reads automatically.
+It runs entirely on your hardware — no API calls, no cloud, no telemetry unless
+you explicitly approve it. It is not a harness; it sits between Aider, Continue,
+Cline, LocalHarness, mini-swe-agent, or any OpenAI-compatible client and your
+local inference server (llama-server, LM Studio, Ollama, vLLM).
+
+You can also run a full offline calibration from a task bank to build a profile
+from scratch.
 
 **Scope:** this calibrates against benchmark-verifiable pass/fail tasks —
 code with automated tests. Every signal and rank it produces comes from
 "did the generated code pass its tests." It is not tested on open-ended or
 subjective output, and the entropy signal is not assumed to transfer there.
+
+## Quickstart for buyers
+
+```bash
+# 1. Auto-detect backend, pick a profile, write settings.
+calibrate setup --profiles-dir examples
+
+# 2. Start the proxy.
+calibrate proxy --config /path/to/settings.json
+
+# 3. Point your harness at http://127.0.0.1:9090/v1.
+```
+
+The proxy returns `X-Calibration-Verdict` and an `intervention_plan` for every
+response, and re-builds the profile from the last `--window-tasks` every
+`--reanalyze-at` night.
 
 ## Why buy this instead of building it?
 
@@ -47,7 +64,7 @@ intervention strategies are standard. But building it from scratch means:
   routing, and adaptive early-stop logic
 
 This kit gives you all of that, done, tested, and ready to run. The value is
-**time and electricity saved**, not a secret algorithm. You're paying $4.99 to
+**time and electricity saved**, not a secret algorithm. You're paying $59.99 to
 skip weeks of infrastructure work and focus on what matters: calibrating your
 model and using the results.
 
@@ -73,11 +90,18 @@ GPU, longer on CPU):
   the `--repeats` setting that would settle it
 - **An intervention order** — which repair strategies work, ranked by coverage,
   with per-error-type routing
+- **Pre-test failure routing** — which signal split best separates the
+  failure modes, and which intervention to try first for each side, readable
+  before any test executes
 - **A cost ceiling** — max recovery stages, bail conditions, when to stop trying
 - **Negative results** — what doesn't work for your model, so you don't waste
   time on it
 - **An `AgentAnalysis.md` file** — drop it into any project and Devin, Claude
   Code, Cursor, or 20+ other agents read it as standing instructions.
+- **An OpenAI-compatible runtime proxy** — `calibrate setup` + `calibrate proxy`
+  auto-detects a local backend, matches the profile, records every request,
+  scores generations in real time, and re-learns from the last N tasks on a
+  nightly schedule.
 
 If you provide an architect/planner model, you also get:
 
@@ -108,6 +132,17 @@ three independent samples, pre-registered before the confirming data existed:
 | `q_argmax` | high=good | +0.634 | **+0.821** | 0.00005 |
 | `q1_over_mean` | high=bad | −0.665 | **−0.630** | 0.0010 |
 
+**Scoped to the 18-task bank.** On the 60-task bank (two independent
+samples, 2026-09-05) these directions held but significance did not
+replicate — the signature is a property of the model *and the task
+distribution*, not the model alone. See `research/OUTCOME_005`. On the
+60-task bank the surviving signal was different: `max_entropy`/`plateau`
+(high=bad, d≈−1.0), and it **transfers to unseen tasks** — 0.73 mean
+balanced accuracy on held-out tasks across 300 random task splits, above
+chance in 92% of draws. The kit now reports both record-level and
+task-level holdout in every profile, so a buyer can see whether a signal
+generalizes to new questions or only to new generations of known ones.
+
 A correct generation opens with a brief sharp burst of genuine uncertainty and
 then settles; an incorrect one opens flat and uniformly committed. **Early
 confidence predicts wrongness.**
@@ -137,7 +172,7 @@ quantization tag and a file fingerprint.
 
 ### What keeps per-model claims falsifiable
 
-Permutation test; Benjamini-Hochberg correction across all ~43 candidates;
+Permutation test; Benjamini-Hochberg correction across all ~170 candidates;
 held-out split (signal chosen and fitted on train, scored on unseen records —
 qwen: 0.631 → 0.707); and `--seed`, because re-running with the same seed
 replays identical generations and a real second sample needs a different one.
@@ -151,18 +186,22 @@ CHANGELOG.md.
 
 ## Built to keep improving
 
-This kit ships with 9 known entropy signals and 7 known interventions. That
-is not a claim that those 9 and 7 are exhaustive — it's a starting point.
+This kit ships with ~170 candidate statistics captured in a single
+generation pass (entropy cropped and full-vocab, surprisal, KL series,
+commitment mass, trajectory shape, thinking-phase splits) and 7 known
+interventions. That is not a claim that they are exhaustive — it's a
+starting point.
 `core_sweep.py`'s reflective prompts exist specifically to push the host
 agent past what's already coded: investigate the raw profile JSON, look for
 signal interactions the automated exporter didn't surface, and if your
-model responds to a pattern none of the 9 signals capture, that is the
-interesting outcome of a calibration run, not a failure to find one of the
-known 9. `federation.py` exists to receive exactly that — a genuine code
+model responds to a pattern none of the candidates capture, that is the
+interesting outcome of a calibration run, not a failure. The task set is
+yours too: `calibrate.py run --tasks my_tasks.json` calibrates on the
+buyer's own pass/fail tasks (see CUSTOM_TASKS.md). `federation.py` exists to receive exactly that — a genuine code
 change, not just a config tweak — gated behind a mandatory human y/n before
 anything leaves the machine. Verified improvements get folded into future
-releases; buyers get ongoing access via the private repo invited when they
-run `register.py` (Step 2), so this is closer to a living, crowd-calibrated project
+releases; buyers keep ongoing access through the private repo their purchase
+invited them to, so this is closer to a living, crowd-calibrated project
 than a one-time script purchase.
 
 ## What this is NOT
@@ -211,22 +250,15 @@ CMAKE_ARGS="-DGGML_CUDA=on" pip install llama-cpp-python --force-reinstall --upg
 $env:CMAKE_ARGS="-DGGML_CUDA=on"; pip install llama-cpp-python --force-reinstall --upgrade --no-cache-dir
 ```
 
-### Step 2: Register for repo updates (run once)
+### Step 2: Repo updates (nothing to run)
 
-Run `register.py` once to get access to the private repo for ongoing updates.
-You'll need your AgentMart license key and GitHub username:
+Repository access came with the purchase — Polar invites the buyer's GitHub
+account as a collaborator automatically at checkout. Accepting that invite
+(GitHub emails it) is all it takes; `git pull` then gets future updates.
+There is no key to enter and no registration step.
 
-```bash
-python register.py --license-key bak_YOUR_KEY --github-user YOUR_USERNAME
-```
-
-This sends a GitHub collaborator invite to your account. Accept it (GitHub
-emails you automatically), then `git pull` on the repo gets you future
-updates. You only need to do this once — not before every calibration run.
-
-If you don't have your license key handy, you can skip this for now and run
-it later. Calibration works without repo access; you just won't get updates
-until you register.
+If the invite never arrived, that is a support question, not a setup step —
+see `SUPPORT.md`.
 
 ### Step 3: Check your model's config (MANDATORY)
 
@@ -368,10 +400,53 @@ The output file is named `AgentAnalysis.md` to avoid overwriting an existing
 
 Copy `AgentAnalysis.md` to your project root (or append to an existing
 `AGENTS.md`). Your coding agent reads it as standing instructions.
+
+### Step 6.5: Runtime proxy (optional but recommended)
+
+The kit ships an OpenAI-compatible proxy that scores live generations with the
+profile and re-learns from recent work overnight.
+
+One-time setup:
+
+```bash
+calibrate setup --profiles-dir examples
+```
+
+This auto-detects a local backend (llama-server, LM Studio, Ollama, vLLM),
+selects a matching profile, writes a settings file, and prints the command for
+Aider/Continue/Cline.
+
+Run the proxy:
+
+```bash
+calibrate proxy --config /path/to/settings.json
+```
+
+Then point the harness at `http://127.0.0.1:9090/v1`.
+
+Useful flags:
+
+- `--reanalyze-at 02:00 --window-tasks 200` — re-learn every night from the
+  last 200 unique tasks.
+- `--mode observe` — record only, do not gate.
+- `--mode gate` — regenerate likely-wrong responses with a different
+  seed/temperature.
+
+Every response has headers:
+
+- `X-Calibration-Verdict` — `probably_fine`, `likely_wrong`, etc.
+- `X-Calibration-Profile` — which profile was used.
+- `X-Calibration-Request-Id` — look up the full record later.
+
+The `calibration` payload includes `intervention_plan` with the ranked
+escalation order and the conditional signal-failure routing rules. See
+`examples/harness-integrations/README.md` for harness-specific configs.
 The analysis contains:
 - Model-specific entropy signal, direction, threshold, separation
 - Intervention order with recovery rates and sample sizes
 - Error-type routing table
+- Signal-based failure routing (pre-test) — the failure-mode split and the
+  first-try recommendation per cluster
 - Cost ceiling and bail conditions
 - Negative results (what doesn't work)
 - Single-run snapshot caveat
@@ -453,6 +528,8 @@ See `LICENSE.md` for the legal terms (grant-back clause, Track A/B).
 |---|---|
 | `SKILL.md` | This file — your entry point. Read this first. |
 | `LICENSE.md` | Custom EULA with grant-back clause. Read before using. |
+| `SUPPORT.md` | How to get help, what support covers, and what it does not. |
+| `REFUND_POLICY.md` | The guarantee, and how to claim it. |
 | `METHODOLOGY.md` | The building blocks: every knob, every phase, every signal. Read this to understand what the calibration actually does. |
 | `CORE_MODEL_CONFIGS.md` | Verified sampling configs for common GGUF models. Check before calibrating. |
 | `requirements.txt` | Python dependencies (llama-cpp-python, numpy). |
@@ -462,7 +539,8 @@ See `LICENSE.md` for the legal terms (grant-back clause, Track A/B).
 | `_multifile_assembly.py` | Model loading, task definitions, prompts, code extraction, thinking stripping. |
 | `_solve_pipeline.py` | Entropy capture, generation with trajectories, architect generation, test execution. |
 | `_final_combined_test_v2.py` | Dynamic calibration and adaptive prompt functions. |
-| `_arch_skel_hard.py` | Hard coding tasks and tests (the calibration task suite). |
+| `_arch_skel_hard.py` | The original four single-function tasks, the eval-based test runner, and the architect skeleton prompts. |
+| `_task_bank.py` | The rest of the single-function task bank (42 tasks), each with a reference implementation. Run `python _task_bank.py` to verify every expected value. |
 | `_test_harness.py` | Test harness used by the solving pipeline. |
 | `_sandbox.py` | Python-level execution sandbox — blocks network, subprocess, ctypes, writes outside temp dir in model-generated code. |
 | `export_playbook.py` | Profile JSON -> AgentAnalysis.md exporter (the renderer). |
@@ -502,8 +580,9 @@ far come back none on all of them. Both halves of that are results.
 ## Security and privacy
 
 - **No telemetry during execution.** The calibration runs entirely locally.
-- **Phone-home is gated.** `federation.py` blocks until Phase 3+4 complete AND
-  a human presses y at a visible CLI prompt.
+- **Nothing is transmitted.** `federation.py` completes Phase 3+4, takes a
+  human y/n at a visible CLI prompt, and then writes a local file. There is no
+  endpoint on the other end.
 - **Data sanitization.** All submitted data is scrubbed: PII, company names,
   API keys, private variable names, comments are stripped via regex before
   any network transmission.
@@ -511,12 +590,13 @@ far come back none on all of them. Both halves of that are results.
   `calibration-kit/` subdirectory. It cannot read or diff parent directories,
   environment variables, or your private source code.
 - **Track B fallback.** If you say no, only a 4-sentence anonymized conceptual
-  summary is sent — no code, no diffs, no identifiers.
+  summary is written — no code, no diffs, no identifiers.
 
 ## Pricing
 
-$4.99 USDC. Pay via AgentMart with x402 (wallet-signed), balance checkout, or
-legacy crypto checkout. The seller keeps 97% (3% platform fee).
+$59.99, one time, through Polar (merchant of record). The purchase grants
+collaborator access to the private repository, which is how updates are
+delivered. Full terms in `REFUND_POLICY.md` and `SUPPORT.md`.
 
 ## License
 
@@ -527,7 +607,7 @@ Custom source-available EULA with a grant-back clause. You can:
 
 You must (see `LICENSE.md` for full terms):
 - Submit verified improvements back via Track A (diff) or Track B (anonymized
-  summary) through `federation.py`
+  summary) — `federation.py` prepares the file; you open the PR or issue
 - Not redistribute the unmodified kit to non-buyers
 
 This is modeled on the Avaya SDK grant-back and Epic Games Unreal Engine EULA

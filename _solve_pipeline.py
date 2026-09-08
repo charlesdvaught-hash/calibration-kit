@@ -203,6 +203,29 @@ def build_structural_blacklist(llm):
 # Pass 2: top-20 logit crop (already in place — isolates true competition).
 # Pass 3: rolling 4-token window plateau detection, computed in-memory.
 
+class GenTimeout(Exception):
+    """Raised from inside the logits processor when a single generation
+    exceeds its wall-clock budget. Aborts that generation only."""
+    pass
+
+
+# Per-generation wall-clock budget in seconds. None = no limit.
+# Set via set_gen_timeout() or the CALKIT_GEN_TIMEOUT environment variable.
+_GEN_TIMEOUT_S = None
+_e = os.environ.get("CALKIT_GEN_TIMEOUT", "").strip()
+if _e:
+    try:
+        _GEN_TIMEOUT_S = float(_e) or None
+    except ValueError:
+        _GEN_TIMEOUT_S = None
+
+
+def set_gen_timeout(seconds):
+    """Set the per-generation wall-clock budget (seconds); None disables it."""
+    global _GEN_TIMEOUT_S
+    _GEN_TIMEOUT_S = float(seconds) if seconds else None
+
+
 class EntropyTrajectory:
     """Collects per-token entropy, splits structural vs semantic, and tracks
     max/head for spike detection. The rolling-window plateau flag (Pass 3)
@@ -211,13 +234,16 @@ class EntropyTrajectory:
     plateau_threshold: auto-calibrated per model from passing runs.
     Falls back to 0.5 (original hardcoded value) if not set.
     """
-    def __init__(self, blacklist=None, plateau_threshold=0.5):
+    def __init__(self, blacklist=None, plateau_threshold=0.5, timeout=None):
         self.bl = blacklist or frozenset()
         self.plateau_threshold = plateau_threshold
+        self.deadline = (time.time() + timeout) if timeout else None
         self.structural = []   # entropy of punctuation/whitespace/control
         self.semantic = []     # entropy of actual text tokens
 
     def __call__(self, tokens, logits):
+        if self.deadline is not None and time.time() > self.deadline:
+            raise GenTimeout("generation exceeded wall-clock budget")
         import numpy as np
         top20 = np.sort(logits)[-20:]
         probs = np.exp(top20 - np.max(top20))
@@ -506,7 +532,8 @@ def gen_with_trajectory(llm, user, preset, sys_prompt, max_tokens=1200):
     Uses the module-level blacklist if set (Pass 1: structural token filtering)."""
     p = f"<|im_start|>system\n{sys_prompt}<|im_end|>\n<|im_start|>user\n{user}<|im_end|>\n<|im_start|>assistant\n"
     stop_local = ["<|im_end|>", "<|eot_id|>", "<end_of_turn>", "<|end|>", "</s>"]
-    collector = EntropyTrajectory(_current_blacklist, _current_plateau_threshold)
+    collector = EntropyTrajectory(_current_blacklist, _current_plateau_threshold,
+                                  timeout=_GEN_TIMEOUT_S)
     kwargs = {
         "max_tokens": max_tokens,
         "temperature": preset["temp"],
@@ -524,11 +551,21 @@ def gen_with_trajectory(llm, user, preset, sys_prompt, max_tokens=1200):
         kwargs["presence_penalty"] = preset["presence_penalty"]
     t0 = time.time()
     try:
-        r = llm.create_completion(p, **kwargs)
-    except Exception:
-        # presence_penalty might not be supported in all llama_cpp versions
-        kwargs.pop("presence_penalty", None)
-        r = llm.create_completion(p, **kwargs)
+        try:
+            r = llm.create_completion(p, **kwargs)
+        except GenTimeout:
+            raise
+        except Exception:
+            # presence_penalty might not be supported in all llama_cpp versions
+            kwargs.pop("presence_penalty", None)
+            r = llm.create_completion(p, **kwargs)
+    except GenTimeout:
+        elapsed = time.time() - t0
+        print(f"    [timeout] generation aborted after {elapsed:.0f}s "
+              f"(budget {_GEN_TIMEOUT_S:.0f}s)", flush=True)
+        stats = collector.stats()
+        stats["timed_out"] = True
+        return "", stats, elapsed
     elapsed = time.time() - t0
     text = r["choices"][0]["text"]
     stats = collector.stats()
@@ -540,7 +577,8 @@ def gen_architect(llm, user, preset):
     sys_prompt = m.ARCHITECT_SYS
     p = f"<|im_start|>system\n{sys_prompt}<|im_end|>\n<|im_start|>user\n{user}<|im_end|>\n<|im_start|>assistant\n"
     stop_local = ["<|im_end|>", "<|eot_id|>", "<end_of_turn>", "<|end|>", "</s>"]
-    collector = EntropyTrajectory(_current_blacklist, _current_plateau_threshold)
+    collector = EntropyTrajectory(_current_blacklist, _current_plateau_threshold,
+                                  timeout=_GEN_TIMEOUT_S)
     kwargs = {
         "max_tokens": 2048,
         "temperature": preset["temp"],
@@ -558,10 +596,20 @@ def gen_architect(llm, user, preset):
         kwargs["presence_penalty"] = preset["presence_penalty"]
     t0 = time.time()
     try:
-        r = llm.create_completion(p, **kwargs)
-    except Exception:
-        kwargs.pop("presence_penalty", None)
-        r = llm.create_completion(p, **kwargs)
+        try:
+            r = llm.create_completion(p, **kwargs)
+        except GenTimeout:
+            raise
+        except Exception:
+            kwargs.pop("presence_penalty", None)
+            r = llm.create_completion(p, **kwargs)
+    except GenTimeout:
+        elapsed = time.time() - t0
+        print(f"    [timeout] architect generation aborted after {elapsed:.0f}s "
+              f"(budget {_GEN_TIMEOUT_S:.0f}s)", flush=True)
+        stats = collector.stats()
+        stats["timed_out"] = True
+        return "", stats, elapsed
     elapsed = time.time() - t0
     text = r["choices"][0]["text"]
     stats = collector.stats()  # Capture architect entropy (Signal 2 — was discarded before)

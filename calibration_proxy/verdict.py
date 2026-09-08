@@ -3,7 +3,9 @@
 import json
 import os
 import re
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
+
+from calibration_proxy.feature_extract import detect_mode, profile_mode
 
 
 class VerdictEvaluator:
@@ -96,12 +98,62 @@ class VerdictEvaluator:
             return order[0]["intervention"]
         return None
 
+    def _intervention_plan(self) -> List[Dict[str, Any]]:
+        """Build the ranked plan of interventions with recovery stats."""
+        p = self.profile or {}
+        plan = []
+        order = p.get("recommended_intervention_order") or []
+        cov = p.get("coverage_matrix") or {}
+        for rec in order:
+            name = rec.get("intervention")
+            if not name:
+                continue
+            c = cov.get(name) or {}
+            entry: Dict[str, Any] = {
+                "intervention": name,
+                "new_coverage": rec.get("new_coverage"),
+                "recovered": c.get("recovered"),
+                "unique_recovered": c.get("unique_recovered"),
+            }
+            if c.get("attempted"):
+                entry["attempted"] = c["attempted"]
+                entry["recovery_rate"] = round(c.get("recovered", 0) / c["attempted"], 3)
+            plan.append(entry)
+        # If signal-failure routing is present, surface its conditional rules too.
+        sfr = p.get("signal_failure_routing") or {}
+        if sfr.get("ran"):
+            for rule in sfr.get("routing_rules", []):
+                entry = {
+                    "intervention": rule.get("recommended_first"),
+                    "when": rule.get("when"),
+                    "predicted_error_types": rule.get("predicted_error_types"),
+                    "recovered": rule.get("recovered"),
+                    "attempted": rule.get("attempted"),
+                }
+                if rule.get("recovery_rate") is not None:
+                    entry["recovery_rate"] = rule["recovery_rate"]
+                plan.append(entry)
+        return plan
+
     def evaluate(self, entropy: Dict[str, Any]) -> Dict[str, Any]:
         """Return a calibration verdict for one generation."""
         if not self.profile:
             return {"verdict": "no_signal",
                     "reason": "no profile loaded",
                     "signal": None}
+
+        # Mode guard: thinking and non-thinking generations have different
+        # fingerprints — a profile calibrated on one mode must not gate the
+        # other. Profiles predating mode tracking (no stamp) apply to both.
+        pm = profile_mode(self.profile)
+        gm = detect_mode(entropy)
+        if pm and pm != gm:
+            return {"verdict": "out_of_scope",
+                    "reason": (f"profile calibrated on {pm}-mode generations; "
+                               f"this generation is {gm}-mode — the fingerprint "
+                               "does not transfer"),
+                    "signal": None,
+                    "scope_note": self._scope_note()}
 
         rule = self._rule()
         if not rule:
@@ -166,6 +218,7 @@ class VerdictEvaluator:
             },
             "predicted_failure_class": pred_error,
             "recommended_intervention": intervention,
+            "intervention_plan": self._intervention_plan(),
             "scope_note": self._scope_note(),
         }
 

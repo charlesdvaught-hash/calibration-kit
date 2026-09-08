@@ -37,7 +37,7 @@ N_SHUFFLES = 40
 
 for name, path in TARGETS:
     recs = load(path)
-    rows, _best = cp.scan_signals(recs)
+    rows, _best, _structural = cp.scan_signals(recs)
     cands = [r["signal"] for r in rows if abs(r.get("cohens_d", 0)) >= 0.2][:15]
     real = cp.coverage_analysis(recs, cands)
     rb = real.get("cv_balanced_accuracy") or 0.0
