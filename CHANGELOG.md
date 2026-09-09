@@ -1,5 +1,58 @@
 # Changelog
 
+## 2026.09.09 — end-to-end gate validation experiment + probe upgrade
+
+### Full kit: end-to-end gate validation experiment
+
+The full kit ran an end-to-end experiment testing whether a learned fingerprint
+improves final coding accuracy when it triggers regeneration. The probe finds
+the signal; this experiment tests whether acting on it actually helps.
+
+**Setup:** 249 sanitized MBPP tasks, split 200 training / 49 holdout. Qwen3-8B
+Q5_K_M in thinking mode (temp=0.6, top_p=0.95, top_k=20). Gate learned on
+training split only, applied to holdout with task-level disjointness.
+
+**Result: PROMISING BUT NOT PROVEN.** The best transfer gate
+(`n_tokens_div_kl_uniform_mean`) caught 10 of 22 true failures with zero false
+positives. Fresh-generation retry at +0.2 temp rescued 3 of 10 caught failures.
+Net accuracy gain: +6.1% (55.1% to 61.2%). McNemar exact p=0.125 — not
+significant at n=49, but the direction is positive and no correct answers were
+worsened.
+
+Key findings:
+- The probe's original signal (`think_frac`) transfers across datasets
+  (HumanEval to MBPP, 0.682 holdout balanced accuracy, 0% FPR)
+- The pipeline's default selection (highest training |d|) picked the wrong gate
+  for transfer — `mass20_std` (d=0.614) transferred worse than
+  `n_tokens_div_kl_uniform_mean` (d=0.494)
+- `test_retry` (the probe's top-ranked intervention on HumanEval) rescued 0/10
+  on MBPP; `temp_retry` (2nd-ranked) rescued 3/10. The best intervention is
+  dataset-dependent.
+- Zero false positives means the gate can be deployed without degrading correct
+  outputs — the only cost is compute spent regenerating true failures.
+
+Full report: `research/OUTCOME_gate_validation_mbpp.md`
+
+### Public probe upgrade
+
+The public probe now answers two questions:
+1. Does this model have a signal? (signal scan — already existed)
+2. Does acting on it improve accuracy? (NEW — end-to-end gate validation)
+
+New features in `probe.py`:
+- `--bank mbpp`: 249 sanitized MBPP tasks with executable tests
+- End-to-end gate validation (enabled by default): flags likely-wrong holdout
+  answers, runs three interventions (temp_retry, test_retry, skip_retry),
+  reports net accuracy gain with McNemar exact test and Wilson CIs
+- Thinking-tail detection: analyzes last 400 tokens of thinking phase for
+  uncertainty markers and self-correction patterns
+- Edge-case detection: flags empty output, syntax errors, very short code,
+  missing function names
+- Three intervention strategies: temp_retry (fix), test_retry (fix),
+  skip_retry (cull, up to 3 attempts)
+
+---
+
 ## 2026.09.07 (audit) — math/grading repairs ported from the public probe
 
 The free `probe.py` was rewritten with stricter statistics; this entry ports
