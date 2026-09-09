@@ -21,6 +21,9 @@ contribution_track_*.json
 # HF dataset cache (regenerate via _humaneval_convert.py)
 _humaneval_data/
 
+# HF dataset cache (regenerate via _mbpp_convert.py)
+_mbpp_data/
+
 # PyInstaller / packaging artifacts
 build/
 dist/
